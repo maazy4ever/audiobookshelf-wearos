@@ -1,6 +1,8 @@
 package dev.shelfwatch
 
 import android.app.Application
+import android.net.ConnectivityManager
+import dev.shelfwatch.companion.Uploads
 import dev.shelfwatch.data.AbsApi
 import dev.shelfwatch.data.Auth
 import dev.shelfwatch.data.Prefs
@@ -9,7 +11,13 @@ import dev.shelfwatch.data.ProgressSyncer
 import dev.shelfwatch.data.ServerClock
 import dev.shelfwatch.data.WorkSyncScheduler
 import dev.shelfwatch.data.buildHttpClient
+import dev.shelfwatch.download.DownloadEngine
+import dev.shelfwatch.download.DownloadNotifications
 import dev.shelfwatch.download.DownloadStore
+import dev.shelfwatch.download.FileDownloader
+import dev.shelfwatch.download.ServiceDownloadLauncher
+import dev.shelfwatch.download.WifiDownloadNetwork
+import dev.shelfwatch.net.WifiRequester
 import dev.shelfwatch.playback.LocalAudio
 import dev.shelfwatch.playback.PlaybackState
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +43,14 @@ object Graph {
     lateinit var api: AbsApi
         private set
     lateinit var downloads: DownloadStore
+        private set
+    lateinit var downloadEngine: DownloadEngine
+        private set
+    lateinit var downloadLauncher: ServiceDownloadLauncher
+        private set
+    lateinit var downloadNotifications: DownloadNotifications
+        private set
+    lateinit var uploads: Uploads
         private set
     lateinit var progress: ProgressStore
         private set
@@ -70,11 +86,31 @@ object Graph {
         http = buildHttpClient(prefs, clock, apiProvider = { api }, onAuthExpired = { auth.onExpired() })
         api = AbsApi(prefs, http, json)
         downloads = DownloadStore(application, json)
+        downloadLauncher = ServiceDownloadLauncher(application)
+        downloadNotifications = DownloadNotifications(application)
+        val cm = application.getSystemService(ConnectivityManager::class.java)
+        downloadEngine = DownloadEngine(
+            application, api, prefs, downloads,
+            files = FileDownloader(downloads::freeBytes),
+            network = WifiDownloadNetwork(cm, http, WifiRequester(cm)) { prefs.preferWifiDownloads },
+            launcher = downloadLauncher,
+            scope = appScope,
+            onFinished = downloadNotifications::finished,
+        )
+        uploads = Uploads(application)
         progress = ProgressStore(application, json, prefs)
         syncer = ProgressSyncer(api, prefs, progress, clock, WorkSyncScheduler(application), appScope)
         auth = Auth(application, api, prefs, syncer) { withContext(Dispatchers.Main) { stopPlayback?.invoke() } }
         appScope.launch {
             LocalAudio.removals.collect { if (!it.replaced) playback.forget(it.itemId) }
+        }
+    }
+
+    /** Verwaiste Reste abgebrochener Übertragungen löschen. Fortsetzbare Downloads bleiben. */
+    fun removeLeftovers() {
+        appScope.launch {
+            downloads.removeLeftovers()
+            uploads.removeLeftovers()
         }
     }
 }

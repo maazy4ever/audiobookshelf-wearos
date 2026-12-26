@@ -12,7 +12,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.wear.ambient.AmbientLifecycleObserver
 import dev.shelfwatch.Graph
-import dev.shelfwatch.download.DownloadService
 
 class MainActivity : ComponentActivity() {
 
@@ -63,7 +62,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // Unterbrochene Downloads (Prozess-Kill, Neustart, Zeitlimit) automatisch fortsetzen
-        DownloadService.resumePending(this)
+        Graph.downloadEngine.resumePending()
     }
 
     override fun onNewIntent(intent: Intent) {

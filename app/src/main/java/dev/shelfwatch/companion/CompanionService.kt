@@ -1,16 +1,15 @@
 package dev.shelfwatch.companion
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.SystemClock
@@ -21,237 +20,282 @@ import androidx.wear.ongoing.OngoingActivity
 import androidx.wear.ongoing.Status
 import dev.shelfwatch.Graph
 import dev.shelfwatch.R
+import dev.shelfwatch.data.Prefs
+import dev.shelfwatch.download.DownloadHosting
+import dev.shelfwatch.net.WifiConnection
+import dev.shelfwatch.net.WifiRequester
+import dev.shelfwatch.net.WifiState
+import dev.shelfwatch.net.ipv4Of
 import dev.shelfwatch.str
-import dev.shelfwatch.download.DownloadService
 import dev.shelfwatch.ui.MainActivity
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.IOException
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.Inet4Address
-import java.net.InetSocketAddress
-import java.net.ServerSocket
-
-@Serializable
-private data class DiscoveryReply(val app: String, val device: String, val ip: String, val port: Int)
 
 /**
  * „PC-Verbindung“: hält WLAN aktiv und stellt die Companion-API im Heimnetz bereit.
  * - TCP 8765: HTTP/JSON-API (geschützt mit 6-stelligem Code)
  * - UDP 8766: Antwort auf "SHELFWATCH_DISCOVER" für die automatische Suche am PC
- * Beendet sich nach 30 min ohne Anfrage, sofern kein Download mehr läuft.
+ * Beendet sich nach [IdleRule] selbst. Der Dienst selbst arbeitet nur im Haupt-Thread.
  */
 class CompanionService : Service() {
+
+    data class Info(
+        val running: Boolean = false,
+        val starting: Boolean = false,
+        /** "IP:Port"; null, solange kein WLAN verbunden ist */
+        val address: String? = null,
+        val error: String? = null,
+        val lastClient: String? = null,
+        val lastClientAt: Long = 0,
+    )
 
     companion object {
         const val TCP_PORT = 8765
         const val UDP_PORT = 8766
         private const val CHANNEL = "companion"
         private const val NOTIF_ID = 3001
-        private const val IDLE_TIMEOUT_MS = 30 * 60_000L
-
-        data class Info(
-            val running: Boolean = false,
-            val starting: Boolean = false,
-            val address: String? = null,
-            val error: String? = null,
-            val lastClient: String? = null,
-            val lastClientAt: Long = 0,
-        )
+        private const val WIFI_TIMEOUT_MS = 20_000L
 
         private val _info = MutableStateFlow(Info())
         val info = _info.asStateFlow()
 
+        /** Was der Nutzer zuletzt wollte. Nur im Haupt-Thread, wie auch [instance]. */
+        private var wanted = false
+        /** Der Dienst, dem [info] gehört; ein auslaufender Vorgänger ändert sie nicht mehr. */
+        private var instance: CompanionService? = null
+
+        /** Im Haupt-Thread aufrufen. */
         fun start(ctx: Context) {
+            if (wanted) return
+            wanted = true
             _info.value = Info(starting = true)
             try {
                 ContextCompat.startForegroundService(ctx, Intent(ctx, CompanionService::class.java))
-            } catch (e: Exception) {
+            } catch (e: RuntimeException) {
+                wanted = false
                 _info.value = Info(error = str(R.string.err_start, e.message.orEmpty()))
             }
         }
 
-        fun stop(ctx: Context) {
-            ctx.stopService(Intent(ctx, CompanionService::class.java))
+        /**
+         * Im Haupt-Thread aufrufen. Startet der Dienst gerade erst, beendet er sich in onStartCommand:
+         * Ihn vorher zu stoppen, ließe Android die App beenden (startForeground stünde noch aus).
+         */
+        fun stop() {
+            wanted = false
+            _info.value = Info()
+            instance?.shutDown()
         }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var started = false
-    @Volatile private var serverSocket: ServerSocket? = null
-    @Volatile private var udpSocket: DatagramSocket? = null
-    private var wifiCallback: ConnectivityManager.NetworkCallback? = null
-    private var multicastLock: WifiManager.MulticastLock? = null
-    @Volatile private var lastActivity = SystemClock.elapsedRealtime()
+    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val nm by lazy { getSystemService(NotificationManager::class.java) }
     private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
-    private val api by lazy {
-        CompanionApi(this) { ip ->
-            lastActivity = SystemClock.elapsedRealtime()
-            _info.update { it.copy(lastClient = ip, lastClientAt = System.currentTimeMillis()) }
-        }
+    private var lastStartId = 0
+    private var server: HttpServer? = null
+    private var wifi: WifiConnection? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    @Volatile private var lastActivity = 0L
+
+    /** Lädt weiter, wenn Android den Download-Dienst nicht aus dem Hintergrund starten lässt. */
+    private val hosting by lazy {
+        DownloadHosting(this, Graph.downloadEngine, Graph.downloads, Graph.downloadNotifications)
+    }
+    private val hostDownloads: () -> Unit = {
+        main.launch { if (instance === this@CompanionService) hosting.start() }
+    }
+
+    // Feld nötig: Prefs hält nur schwache Referenzen
+    private val pinListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == Prefs.K_COMPANION_PIN) showNotification()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onCreate() {
-        super.onCreate()
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, str(R.string.pc_connection), NotificationManager.IMPORTANCE_LOW)
-        )
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         try {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, str(R.string.pc_connection), NotificationManager.IMPORTANCE_LOW))
             ServiceCompat.startForeground(
-                this, NOTIF_ID, notification(str(R.string.starting)),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                this, NOTIF_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
             )
-        } catch (e: Exception) {
-            _info.value = Info(error = str(R.string.err_start, e.message.orEmpty()))
-            stopSelf()
+        } catch (e: RuntimeException) {
+            if (instance == null) fail(str(R.string.err_start, e.message.orEmpty()))
             return START_NOT_STICKY
         }
-        if (!started) {
-            started = true
-            scope.launch { runServer() }
+        when {
+            !wanted -> stopNow()
+            instance == null -> {
+                instance = this
+                main.launch { run() }
+            }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        scope.cancel()
-        runCatching { serverSocket?.close() }
-        runCatching { udpSocket?.close() }
-        wifiCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
-        multicastLock?.let { if (it.isHeld) it.release() }
-        _info.update { Info(error = it.error) }
+        // Vom System beendet; sonst hat shutDown() schon aufgeräumt
+        if (instance === this) {
+            wanted = false
+            _info.value = Info()
+        }
+        release()
         super.onDestroy()
     }
 
-    private fun fail(msg: String) {
-        _info.value = Info(error = msg)
-        stopSelf()
+    private fun fail(message: String) {
+        wanted = false
+        _info.value = Info(error = message)
+        if (instance === this) shutDown() else stopNow()
     }
 
-    private suspend fun runServer() {
-        val wifi = requestWifi()
-        val network = wifi ?: cm.activeNetwork
-        val ip = network?.let { n ->
-            cm.getLinkProperties(n)?.linkAddresses
-                ?.map { it.address }
-                ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
-                ?.hostAddress
+    private fun shutDown() {
+        release()
+        stopNow()
+    }
+
+    private fun stopNow() {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        // Wurde inzwischen wieder eingeschaltet, folgt noch ein onStartCommand und der Dienst bleibt
+        stopSelfResult(lastStartId)
+    }
+
+    private fun release() {
+        if (instance !== this) return
+        instance = null
+        main.coroutineContext.cancelChildren()
+        io.coroutineContext.cancelChildren()
+        server?.close()
+        server = null
+        wifi?.close()
+        wifi = null
+        multicastLock?.let { if (it.isHeld) it.release() }
+        multicastLock = null
+        Graph.prefs.unregister(pinListener)
+        Graph.downloadLauncher.companion = null
+        if (hosting.active) {
+            hosting.stop()
+            // Der eigene Dienst darf starten, wenn die App gerade offen ist; sonst später
+            Graph.downloadEngine.resumePending()
         }
-        if (ip == null) {
-            fail(str(R.string.err_no_wifi))
-            return
-        }
-        val ss = try {
-            ServerSocket().apply {
-                reuseAddress = true
-                bind(InetSocketAddress(TCP_PORT))
-            }
+    }
+
+    private suspend fun run() {
+        val connection = WifiRequester(cm).open()
+        wifi = connection
+        withTimeoutOrNull(WIFI_TIMEOUT_MS) { connection?.state?.first { it.address != null } }
+        // Ohne WLAN das Standardnetz, z. B. eine Kabelverbindung am Ladedock
+        val fallback = cm.activeNetwork?.let { WifiState(it, cm.ipv4Of(it)) }
+        val initial = connection?.state?.value?.takeIf { it.address != null } ?: fallback
+        if (initial?.address == null) return fail(str(R.string.err_no_wifi))
+
+        val routes = CompanionRoutes(
+            this, Graph.json, Graph.prefs, Graph.auth, Graph.downloads, Graph.downloadEngine,
+            Graph.progress, Graph.syncer, Graph.playback, Graph.uploads, onRequest = ::onRequest,
+        )
+        val http = HttpServer(io, handler = routes::handle)
+        server = http
+        try {
+            withContext(Dispatchers.IO) { bind(http) }
         } catch (e: IOException) {
-            fail(str(R.string.err_port, TCP_PORT, e.message.orEmpty()))
-            return
+            return fail(str(R.string.err_port, TCP_PORT, e.message.orEmpty()))
         }
-        serverSocket = ss
         lastActivity = SystemClock.elapsedRealtime()
-        _info.value = Info(running = true, address = "$ip:$TCP_PORT")
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification("$ip · Code ${Graph.prefs.companionPin}"))
-
-        scope.launch { udpLoop(wifi, ip) }
-        scope.launch { idleWatcher() }
-
-        while (currentCoroutineContext().isActive) {
-            val client = try {
-                ss.accept()
-            } catch (e: IOException) {
-                break
-            }
-            scope.launch { runCatching { api.handle(client) } }
-        }
-    }
-
-    /** WLAN explizit anfordern – Wear OS schaltet es sonst bei Display-aus ab. */
-    private suspend fun requestWifi(): Network? {
-        val deferred = CompletableDeferred<Network>()
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                deferred.complete(network)
-            }
-        }
-        val request = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-        return try {
-            cm.requestNetwork(request, cb)
-            wifiCallback = cb
-            withTimeoutOrNull(20_000) { deferred.await() }
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    private fun udpLoop(network: Network?, ip: String) {
-        val ds = try {
-            DatagramSocket(null).apply {
-                reuseAddress = true
-                broadcast = true
-                bind(InetSocketAddress(UDP_PORT))
-            }
-        } catch (e: IOException) {
-            return // Suche nicht verfügbar – manuelle IP-Eingabe funktioniert trotzdem
-        }
-        runCatching { network?.bindSocket(ds) }
-        udpSocket = ds
+        _info.value = Info(running = true, address = "${initial.address}:$TCP_PORT")
+        showNotification()
+        Graph.prefs.register(pinListener)
+        Graph.downloadLauncher.companion = hostDownloads
         multicastLock = getSystemService(WifiManager::class.java)
             ?.createMulticastLock("ShelfWatch:discovery")
             ?.apply { setReferenceCounted(false); acquire() }
-        val reply = Graph.json.encodeToString(DiscoveryReply("ShelfWatch", api.deviceName(), ip, TCP_PORT))
-            .toByteArray(Charsets.UTF_8)
-        val buf = ByteArray(512)
-        while (true) {
-            val p = DatagramPacket(buf, buf.size)
+
+        coroutineScope {
+            launch { watchIdle() }
+            val states = connection?.state ?: MutableStateFlow(initial)
+            states.map { if (it.network == null && initial === fallback) fallback else it }
+                .distinctUntilChanged()
+                .collectLatest { serveOn(it) }
+        }
+    }
+
+    /** Direkt nach dem Ausschalten kann der Port noch kurz belegt sein. */
+    private suspend fun bind(http: HttpServer) {
+        repeat(5) {
             try {
-                ds.receive(p)
+                http.start(TCP_PORT)
+                return
             } catch (e: IOException) {
-                break
+                delay(300)
             }
-            if (String(p.data, 0, p.length, Charsets.UTF_8).trim() == "SHELFWATCH_DISCOVER") {
-                runCatching { ds.send(DatagramPacket(reply, reply.size, p.address, p.port)) }
+        }
+        http.start(TCP_PORT)
+    }
+
+    /** Gilt, bis sich Netz oder Adresse ändern: Anzeige und Suchantwort passen immer dazu. */
+    private suspend fun serveOn(state: WifiState) {
+        val address = state.address
+        _info.update { it.copy(address = address?.let { ip -> "$ip:$TCP_PORT" }) }
+        showNotification()
+        if (address == null) return
+        val reply = Graph.json.encodeToString(DiscoveryReply("ShelfWatch", deviceName(this), address, TCP_PORT))
+        val responder = withContext(Dispatchers.IO) { DiscoveryResponder.open(UDP_PORT, state.network, reply) } ?: return
+        responder.use {
+            io.launch { it.run() }
+            awaitCancellation()
+        }
+    }
+
+    /** Aus den Threads des HTTP-Servers. */
+    private fun onRequest(ip: String) {
+        lastActivity = SystemClock.elapsedRealtime()
+        main.launch {
+            if (instance === this@CompanionService) {
+                _info.update { it.copy(lastClient = ip, lastClientAt = System.currentTimeMillis()) }
             }
         }
     }
 
-    private suspend fun idleWatcher() {
-        while (currentCoroutineContext().isActive) {
+    private suspend fun watchIdle() {
+        while (true) {
             delay(60_000)
-            val idle = SystemClock.elapsedRealtime() - lastActivity > IDLE_TIMEOUT_MS
-            if (idle && DownloadService.state.value.isEmpty()) {
-                _info.value = Info()
-                stopSelf()
+            val now = SystemClock.elapsedRealtime()
+            if (IdleRule.shouldTurnOff(now, lastActivity, Graph.uploads.count, Graph.downloadEngine.isWorking())) {
+                stop()
                 return
             }
         }
     }
 
-    private fun notification(text: String): android.app.Notification {
+    private fun showNotification() {
+        if (instance === this) nm.notify(NOTIF_ID, notification())
+    }
+
+    private fun notification(): Notification {
+        val info = _info.value
+        val ip = info.address?.substringBefore(':')
+        val text = when {
+            !info.running -> str(R.string.starting)
+            ip == null -> str(R.string.companion_connecting)
+            else -> "$ip · Code ${Graph.prefs.companionPin}"
+        }
         val pi = PendingIntent.getActivity(
             this, 2, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

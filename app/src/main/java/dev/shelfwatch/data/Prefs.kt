@@ -120,11 +120,11 @@ class Prefs(context: Context) {
 
     /** 6-stelliger Code für die PC-Companion-App. */
     val companionPin: String
-        get() = sp.getString("companionPin", null) ?: newCompanionPin()
+        get() = sp.getString(K_COMPANION_PIN, null) ?: newCompanionPin()
 
     fun newCompanionPin(): String {
         val pin = (100_000 + java.security.SecureRandom().nextInt(900_000)).toString()
-        sp.edit().putString("companionPin", pin).commit()
+        sp.edit().putString(K_COMPANION_PIN, pin).commit()
         return pin
     }
 
@@ -168,6 +168,7 @@ class Prefs(context: Context) {
         const val K_SKIP_BACK = "skipBack"
         const val K_SKIP_FORWARD = "skipForward"
         const val K_LAST_PLAYED = "lastPlayed"
+        const val K_COMPANION_PIN = "companionPin"
 
         /** ABS unterscheidet bei Benutzernamen nicht zwischen Groß- und Kleinschreibung. */
         fun nameKeyOf(username: String?) = "name:" + username.orEmpty().trim().lowercase()

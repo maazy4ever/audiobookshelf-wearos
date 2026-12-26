@@ -122,9 +122,10 @@
     <string name="err_download_deleted">Download gelöscht und Server nicht erreichbar</string>
     <string name="dl_preparing">Download wird vorbereitet…</string>
     <string name="dl_time_limit">Zeitlimit erreicht – wird später fortgesetzt</string>
+    <string name="dl_paused">Keine Verbindung – wird später fortgesetzt</string>
+    <string name="err_dl_no_space">Zu wenig Speicher – Platz schaffen, dann fortsetzen</string>
     <string name="dl_done">Download fertig</string>
     <string name="dl_waiting_connection">Warte auf Verbindung…</string>
-    <string name="err_save_file">Datei konnte nicht gespeichert werden</string>
     <string name="err_file_access">Kein Zugriff auf Datei</string>
     <string name="err_start">Start nicht möglich: %s</string>
     <string name="err_no_wifi">Kein WLAN – bitte auf der Uhr ein WLAN einrichten</string>
@@ -133,7 +134,7 @@
     <string name="err_wrong_code">Falscher Code</string>
     <string name="err_invalid_id">Ungültige ID</string>
     <string name="err_watch_not_signed_in">Die Uhr ist nicht bei Audiobookshelf angemeldet</string>
-    <string name="err_download_deferred">Download vorgemerkt – bitte ShelfWatch auf der Uhr öffnen (%s)</string>
+    <string name="err_download_deferred">Download vorgemerkt – bitte ShelfWatch auf der Uhr öffnen</string>
     <string name="err_login_failed">Anmeldung fehlgeschlagen</string>
     <string name="err_server_user_required">Server und Benutzer angeben</string>
     <string name="err_bad_credentials">Benutzername oder Passwort falsch</string>

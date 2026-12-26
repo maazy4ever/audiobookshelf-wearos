@@ -8,7 +8,6 @@ import dev.shelfwatch.data.ApiException
 import dev.shelfwatch.data.Library
 import dev.shelfwatch.data.LibraryItem
 import dev.shelfwatch.data.MediaProgress
-import dev.shelfwatch.download.DownloadService
 import dev.shelfwatch.playback.PlayerConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -56,7 +55,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val loggedIn = Graph.loggedIn
     val authExpired = Graph.authExpired
     val downloads = Graph.downloads.items
-    val downloadStates = DownloadService.state
+    val downloadStates = Graph.downloadEngine.state
     val syncStatus = Graph.syncer.status
     val pendingSync = Graph.progress.pending
     val nowPlaying = Graph.playback.nowPlaying
@@ -195,7 +194,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Graph.appScope.launch { Graph.syncer.pushPending() }
     }
 
-    fun download(id: String) = DownloadService.enqueue(getApplication(), id)
-    fun cancelDownload(id: String) = DownloadService.cancel(id)
-    fun deleteDownload(id: String) = Graph.downloads.delete(id)
+    fun download(id: String) = Graph.downloadEngine.enqueue(id)
+    fun cancelDownload(id: String) = Graph.downloadEngine.remove(id)
+    fun deleteDownload(id: String) = Graph.downloadEngine.remove(id)
 }

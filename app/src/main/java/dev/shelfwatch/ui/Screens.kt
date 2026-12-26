@@ -436,7 +436,8 @@ fun DownloadsScreen(vm: MainViewModel, nav: NavHostController) {
             Chip(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
-                    if (s.status == DlState.Status.FAILED) vm.download(id) else nav.navigate("item/$id")
+                    if (s.status == DlState.Status.FAILED || s.status == DlState.Status.PAUSED) vm.download(id)
+                    else nav.navigate("item/$id")
                 },
                 label = { Text(downloads[id]?.title ?: str(R.string.audiobook), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 secondaryLabel = {
@@ -446,6 +447,7 @@ fun DownloadsScreen(vm: MainViewModel, nav: NavHostController) {
                             DlState.Status.RUNNING ->
                                 if (s.waitingForNetwork) str(R.string.dl_waiting, (s.progress * 100).toInt())
                                 else str(R.string.dl_running, (s.progress * 100).toInt())
+                            DlState.Status.PAUSED -> s.error ?: str(R.string.dl_paused)
                             DlState.Status.FAILED -> str(R.string.dl_failed_tap)
                         },
                         maxLines = 1,

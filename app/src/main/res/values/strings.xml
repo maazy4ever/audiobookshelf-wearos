@@ -124,9 +124,10 @@
     <string name="err_download_deleted">Download deleted and server unreachable</string>
     <string name="dl_preparing">Preparing download…</string>
     <string name="dl_time_limit">Time limit reached – will resume later</string>
+    <string name="dl_paused">No connection – will resume later</string>
+    <string name="err_dl_no_space">Not enough storage – free up space, then resume</string>
     <string name="dl_done">Download complete</string>
     <string name="dl_waiting_connection">Waiting for connection…</string>
-    <string name="err_save_file">Could not save file</string>
     <string name="err_file_access">No access to file</string>
     <string name="err_start">Cannot start: %s</string>
     <string name="err_no_wifi">No Wi-Fi – please set up Wi-Fi on the watch</string>
@@ -135,7 +136,7 @@
     <string name="err_wrong_code">Wrong code</string>
     <string name="err_invalid_id">Invalid ID</string>
     <string name="err_watch_not_signed_in">The watch is not signed in to Audiobookshelf</string>
-    <string name="err_download_deferred">Download queued – please open ShelfWatch on the watch (%s)</string>
+    <string name="err_download_deferred">Download queued – please open ShelfWatch on the watch</string>
     <string name="err_login_failed">Sign-in failed</string>
     <string name="err_server_user_required">Enter server and username</string>
     <string name="err_bad_credentials">Wrong username or password</string>

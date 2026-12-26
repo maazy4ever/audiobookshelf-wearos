@@ -11,6 +11,7 @@ class ShelfWatchApp : Application(), ImageLoaderFactory {
         // Ausstehende Fortschritte nachsynchronisieren. Läuft auch, wenn WorkManager den Prozess
         // startet: Einen wartenden Versuch deshalb nicht ersetzen.
         Graph.syncer.ensureScheduled()
+        Graph.removeLeftovers()
     }
 
     override fun newImageLoader(): ImageLoader =

@@ -36,7 +36,7 @@ fun CompanionScreen() {
                 modifier = Modifier.fillMaxWidth(),
                 checked = active,
                 onCheckedChange = { on ->
-                    if (on) CompanionService.start(ctx) else CompanionService.stop(ctx)
+                    if (on) CompanionService.start(ctx) else CompanionService.stop()
                 },
                 label = { Text(str(if (active) R.string.state_on else R.string.state_off)) },
                 secondaryLabel = { Text(str(if (info.starting) R.string.companion_connecting else R.string.companion_sub)) },
