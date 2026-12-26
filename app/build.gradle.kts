@@ -95,6 +95,10 @@ dependencies {
     implementation(libs.androidx.wear.input)
     implementation(libs.androidx.wear.ongoing)
 
+    implementation(libs.androidx.tiles)
+    implementation(libs.androidx.protolayout.material3)
+    implementation(libs.androidx.watchface.complications.data.source.ktx)
+
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.media3.datasource.okhttp)

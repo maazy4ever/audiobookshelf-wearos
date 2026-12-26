@@ -194,4 +194,11 @@
 
     <!-- Krone: Lautstärke -->
     <string name="volume_percent">Lautstärke %d %%</string>
+
+    <!-- Kachel und Komplikation -->
+    <string name="open_app">App öffnen</string>
+    <string name="surface_finished">Beendet</string>
+    <string name="tile_label">Aktuelles Buch</string>
+    <string name="tile_description">Zuletzt gehörtes Hörbuch mit Fortschritt</string>
+    <string name="complication_label">Buchfortschritt</string>
 </resources>

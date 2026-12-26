@@ -197,4 +197,11 @@
 
     <!-- Crown volume -->
     <string name="volume_percent">Volume %d %%</string>
+
+    <!-- Kachel und Komplikation -->
+    <string name="open_app">Open app</string>
+    <string name="surface_finished">Finished</string>
+    <string name="tile_label">Current book</string>
+    <string name="tile_description">Last audiobook with progress</string>
+    <string name="complication_label">Book progress</string>
 </resources>
