@@ -24,7 +24,13 @@ public static class L
         "Keine Uhr gefunden. Ist „PC-Verbindung“ auf der Uhr aktiv? Sonst IP manuell eintragen.");
     public static string FoundOne(string w) => T($"Found: {w}. Enter the code from the watch and click “Connect”.",
         $"Gefunden: {w}. Code von der Uhr eingeben und „Verbinden“.");
-    public static string FoundMany(int n, string w) => T($"{n} watches found, using {w}.", $"{n} Uhren gefunden, verwende {w}.");
+    public static string FoundMany(int n) => T($"{n} watches found.", $"{n} Uhren gefunden.");
+    public static string ChooseWatchTitle => T("Choose watch", "Uhr auswählen");
+    public static string ChooseWatchText => T(
+        "Several watches were found. Which one do you want to connect to?",
+        "Es wurden mehrere Uhren gefunden. Mit welcher soll verbunden werden?");
+    public static string Ok => "OK";
+    public static string Cancel => T("Cancel", "Abbrechen");
     public static string EnterIp => T("Please enter the watch IP or use “Find watch”.", "Bitte IP der Uhr eintragen oder „Uhr suchen“.");
     public static string EnterCode => T("Please enter the code from the watch.", "Bitte den Code von der Uhr eingeben.");
     public static string ConnectingWatch => T("Connecting…", "Verbinde…");
@@ -108,6 +114,9 @@ public static class L
         "The watch does not respond – is “PC connection” switched on?",
         "Uhr antwortet nicht – ist „PC-Verbindung“ auf der Uhr aktiv?");
     public static string WatchUnreachable(string msg) => T("Watch unreachable: ", "Uhr nicht erreichbar: ") + msg;
+    public static string WatchBadReply => T(
+        "Unexpected reply – is this really the ShelfWatch app?",
+        "Unerwartete Antwort – ist das wirklich die ShelfWatch-App?");
     public static string ServerUnreachable(string? msg) => T("Server unreachable: ", "Server nicht erreichbar: ") + msg;
     public static string BadCredentials => T("Wrong username or password", "Benutzername oder Passwort falsch");
     public static string SignInFailed(int code) => T($"Sign-in failed: HTTP {code}", $"Anmeldung fehlgeschlagen: HTTP {code}");
@@ -119,14 +128,20 @@ public static class L
     public static string AddFiles => T("Add files…", "Dateien hinzufügen…");
     public static string RemoveSelectedLocal => T("Remove selected", "Ausgewählte entfernen");
     public static string LocalHint => T(
-        "MP3 and Opus files are copied to the watch and play with the watch's media controls (ShelfWatch → Local audio files). They are separate from the audiobook library.",
-        "MP3- und Opus-Dateien werden auf die Uhr kopiert und lassen sich über die Medien-Steuerung der Uhr abspielen (ShelfWatch → Lokale Audiodateien). Sie sind unabhängig von der Hörbuch-Bibliothek.");
+        "MP3 and Opus files are copied to the watch and play with the watch's media controls (ShelfWatch → Local audio files). They are separate from the audiobook library. You can also drag files here.",
+        "MP3- und Opus-Dateien werden auf die Uhr kopiert und lassen sich über die Medien-Steuerung der Uhr abspielen (ShelfWatch → Lokale Audiodateien). Sie sind unabhängig von der Hörbuch-Bibliothek. Dateien lassen sich auch hierher ziehen.");
     public static string ColName => T("Name", "Name");
     public static string ColType => T("Type", "Typ");
     public static string AudioFiles => T("Audio files", "Audiodateien");
     public static string ChooseFiles => T("Choose audio files", "Audiodateien auswählen");
-    public static string Uploading(string name, int i, int n) =>
-        T($"Uploading {name} ({i}/{n})…", $"Übertrage {name} ({i}/{n})…");
+    public static string Uploading(string name, int i, int n, int percent) =>
+        T($"Uploading {name} ({i}/{n}) – {percent} %", $"Übertrage {name} ({i}/{n}) – {percent} %");
+    public static string UploadCancelled(int ok, int n) =>
+        T($"Upload cancelled – {ok} of {n} file(s) uploaded.", $"Übertragung abgebrochen – {ok} von {n} Datei(en) übertragen.");
+    public static string UploadBusy => T("An upload is already running.", "Es läuft bereits eine Übertragung.");
+    public static string UnsupportedFiles(string names) => T(
+        $"Only MP3 and Opus files (.mp3, .opus) can be copied to the watch. Skipped:\n\n{names}",
+        $"Nur MP3- und Opus-Dateien (.mp3, .opus) lassen sich auf die Uhr kopieren. Übersprungen:\n\n{names}");
     public static string UploadDone(int ok, int n) =>
         T($"{ok} of {n} file(s) uploaded.", $"{ok} von {n} Datei(en) übertragen.");
     public static string UploadErrors => T("Some files could not be uploaded:", "Einige Dateien konnten nicht übertragen werden:");
