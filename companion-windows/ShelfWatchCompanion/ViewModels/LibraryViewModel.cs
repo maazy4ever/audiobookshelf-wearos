@@ -77,7 +77,8 @@ public partial class LibraryViewModel : PageViewModel
     private Task SignInOnWatchAsync() => Guard(async () =>
     {
         var client = _watch.RequireClient();
-        var server = _abs.IsLoggedIn ? _abs.Server : Server.Trim();
+        // Nicht den Server der letzten Anmeldung am PC: Name und Passwort gehören zum eingetragenen
+        var server = Server.Trim();
         if (server == "" || User.Trim() == "") throw new AbsException(L.EnterServerUser);
         Status.Text = L.WatchSigningIn;
         await client.LoginAsync(server, User.Trim(), Password);

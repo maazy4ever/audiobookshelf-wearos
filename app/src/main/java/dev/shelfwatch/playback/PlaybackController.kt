@@ -210,13 +210,15 @@ class PlaybackController(
         retries = 0
         val pausedLong = !player.playWhenReady && elapsed() - pausedAt > CHECK_AFTER_PAUSE_MS
         if (!pausedLong || a.isOwnFile || !isOnline()) {
+            jumpToNewerPosition(a)
             startPlayer()
             return
         }
         state.setLoading(a.id)
         resumeJob = scope.launch {
             wakeLocks.acquire(2 * SERVER_WAIT_MS).use {
-                jumpToNewerServerPosition(a)
+                askServer(a)
+                jumpToNewerPosition(a)
                 resumeJob = null
                 state.setLoading(null)
                 startPlayer()
@@ -233,21 +235,28 @@ class PlaybackController(
         player.play()
     }
 
-    /**
-     * Während der Pause kann am Handy weitergehört worden sein. Gewinnt der Server nach der
-     * Konfliktregel, geht es an seiner Position weiter; sonst würde die Uhr sie überschreiben.
-     * Ein anderswo beendetes Buch bleibt an seiner Stelle: Wer „Abspielen“ drückt, will es hören.
-     */
-    private suspend fun jumpToNewerServerPosition(a: ActiveBook) {
+    private suspend fun askServer(a: ActiveBook) {
         try {
-            withTimeoutOrNull(SERVER_WAIT_MS) { syncer.fetchProgress(a.id) } ?: return
+            withTimeoutOrNull(SERVER_WAIT_MS) { syncer.fetchProgress(a.id) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return // nicht erreichbar: hier weiterspielen
+            // nicht erreichbar: Es zählt der zuletzt bekannte Stand
         }
+    }
+
+    /**
+     * Während der Pause kann am Handy weitergehört worden sein. Gewann der Server nach der
+     * Konfliktregel, geht es an seiner Position weiter; sonst würde die Uhr sie überschreiben.
+     * Den Stand kann auch die Oberfläche schon übernommen haben, deshalb zählt er auch offline.
+     * Ein anderswo beendetes Buch bleibt an seiner Stelle: Wer „Abspielen“ drückt, will es hören.
+     */
+    private fun jumpToNewerPosition(a: ActiveBook) {
+        // Nur nach einer Pause ist der eigene Stand vollständig gespeichert
+        if (a.isOwnFile || player.playWhenReady) return
         val p = progress.get(a.id) ?: return
-        if (!p.dirty && !p.isFinished && abs(p.currentTime - positionSec(a)) >= MIN_JUMP_SEC) {
+        val atEnd = p.isFinished || a.item.duration > 0 && p.currentTime >= a.item.duration - 5
+        if (!p.dirty && !atEnd && abs(p.currentTime - positionSec(a)) >= MIN_JUMP_SEC) {
             player.seekTo((p.currentTime * 1000).toLong())
         }
     }

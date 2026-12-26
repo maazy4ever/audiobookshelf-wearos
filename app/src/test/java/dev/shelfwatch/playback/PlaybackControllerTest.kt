@@ -306,6 +306,54 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `schon uebernommener Handy-Stand gilt auch offline, bei Fehler und nach kurzer Pause`() = test { u ->
+        u.spiele("a")
+        u.warte(20_000)
+        var ziel = 300.0
+        suspend fun pausiertUebernommen(pause: Long) {
+            u.c.pause()
+            u.warte(1_000)
+            u.server.setze("a", ziel)
+            u.syncer.fetchProgress("a") // z. B. durch die Startseite
+            u.warte(pause)
+        }
+        fun geprueft() {
+            u.c.play()
+            u.warte(1)
+            assertEquals(ziel, u.sek, 0.1)
+            assertTrue(u.player.isPlaying)
+            u.warte(20_000)
+            ziel += 200
+        }
+
+        pausiertUebernommen(1_000)
+        geprueft()
+
+        pausiertUebernommen(120_000)
+        u.online = false
+        geprueft()
+        u.online = true
+
+        pausiertUebernommen(120_000)
+        u.server.offline = true
+        geprueft()
+    }
+
+    @Test
+    fun `von vorn begonnenes Buch springt nicht ans alte Ende`() = test { u ->
+        u.server.setze("a", 997.0)
+        u.quelle.sperren["a"] = CompletableDeferred()
+        u.c.playItem("a")
+        u.c.pause()
+        u.quelle.sperren["a"]!!.complete(Unit)
+        u.warte(1)
+        u.c.play()
+        u.warte(1)
+        assertTrue(u.player.isPlaying)
+        assertEquals(0.0, u.sek, 0.1)
+    }
+
+    @Test
     fun `antwortet der Server nicht, geht es nach 3 s an alter Stelle weiter`() = test { u ->
         u.spiele("a")
         u.warte(20_000)

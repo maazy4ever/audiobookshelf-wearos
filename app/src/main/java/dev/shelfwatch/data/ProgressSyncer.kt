@@ -415,8 +415,9 @@ class ProgressSyncer(
         var server: MediaProgress? = null
         var p = progress.get(itemId)
 
-        // Frische Stände einer offenen Sitzung direkt senden, alles andere vorher vergleichen
-        if (p != null && p.dirty && (book.sessionId == null || !isFresh(p))) {
+        // Frische Stände einer offenen Sitzung direkt senden, alles andere vorher vergleichen. Auch
+        // reine Hörzeit: Ihre Sitzung überträgt die Position mit, die am Handy überholt sein kann
+        if (p != null && (p.dirty || p.unsentListened > 0) && (book.sessionId == null || !isFresh(p))) {
             server = api.progress(itemId)
             contact = true
             if (server != null) {

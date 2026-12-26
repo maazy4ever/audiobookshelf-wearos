@@ -5,9 +5,6 @@ public class AbsException(string message) : Exception(message);
 /// <summary>Zugriff auf einen Audiobookshelf-Server.</summary>
 public interface IAbsClient
 {
-    string Server { get; }
-    bool IsLoggedIn { get; }
-
     /// <summary>Meldet an und liefert die tatsächlich verwendete Server-URL.</summary>
     Task<string> LoginAsync(string serverInput, string user, string password, CancellationToken ct = default);
     Task<List<AbsLibrary>> LibrariesAsync(CancellationToken ct = default);

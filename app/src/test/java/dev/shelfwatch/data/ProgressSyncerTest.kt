@@ -560,6 +560,24 @@ class ProgressSyncerTest {
     }
 
     @Test
+    fun `Hoerzeit eines schon uebertragenen Stands setzt neueren Handy-Stand nicht zurueck`() = test { u ->
+        u.store.put("alt", 100.0, 1000.0, false, listenedSec = 60.0)
+        val b = u.syncer.open("b", 1000.0, 0.0)
+        runCurrent()
+        assertTrue(u.syncer.pushPending())
+        assertFalse(u.store.get("alt")!!.dirty)
+
+        warte(u, 60)
+        u.server.setze("alt", 500.0)
+        b.close(0.0, 0.0)
+        runCurrent()
+        assertTrue(u.syncer.pushPending())
+        assertEquals(500.0, u.server.staende["alt"]!!.currentTime, 0.0)
+        assertEquals(500.0, u.store.get("alt")!!.currentTime, 0.0)
+        assertEquals(60.0, u.server.gehoert, 0.0)
+    }
+
+    @Test
     fun `Nachtragen verdraengt nicht die Sitzung des laufenden Buchs`() = test { u ->
         u.store.put("alt", 100.0, 1000.0, false, listenedSec = 60.0)
         val b = u.syncer.open("b", 1000.0, 0.0)

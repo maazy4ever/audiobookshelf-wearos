@@ -126,6 +126,28 @@ class AuthTest {
         assertEquals(1, store.pending.value)
     }
 
+    /** Vom PC aus geht das, ohne sich vorher abzumelden. */
+    @Test
+    fun `Anmeldung mit anderem Konto stoppt vorher die Wiedergabe und uebertraegt ihren Stand`() = runBlocking {
+        auth.login(url, "anna", "x")
+        anfragen.clear()
+        var gestoppt = 0
+        beimStoppen = {
+            gestoppt++
+            assertEquals("id-anna", store.account)
+            store.put("b", 100.0, 1000.0, false)
+        }
+        auth.login(url, "anna", "x")
+        assertEquals("dasselbe Konto spielt weiter", 0, gestoppt)
+
+        auth.login(url, "bernd", "x")
+        assertEquals(1, gestoppt)
+        assertEquals("PATCH /api/me/progress/b", pfade().last())
+        assertEquals("Bearer t-anna", anfragen.last().headers["Authorization"])
+        assertEquals("id-bernd", store.account)
+        assertEquals(0, store.pending.value)
+    }
+
     @Test
     fun `fehlgeschlagene Anmeldung aendert nichts`() = runBlocking {
         auth.login(url, "anna", "x")

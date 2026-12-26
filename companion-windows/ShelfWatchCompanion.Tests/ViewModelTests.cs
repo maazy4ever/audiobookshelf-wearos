@@ -33,6 +33,18 @@ public class ViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Anmelden_auf_der_Uhr_nimmt_den_eingetragenen_Server()
+    {
+        var watch = await _rig.Connect();
+        Library.User = "max";
+        await Library.SignInCommand.ExecuteAsync(null);
+        await Library.SignInOnWatchCommand.ExecuteAsync(null);
+        Library.Server = " http://anderer ";
+        await Library.SignInOnWatchCommand.ExecuteAsync(null);
+        Assert.Equal([("http://abs", "max"), ("http://anderer", "max")], watch.Logins);
+    }
+
+    [Fact]
     public async Task Letzte_Seite_sperrt_Mehr_laden()
     {
         await Library.SignInCommand.ExecuteAsync(null);

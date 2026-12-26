@@ -1,6 +1,7 @@
 package dev.shelfwatch.surface
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import androidx.wear.watchface.complications.data.ComplicationData
@@ -53,18 +54,17 @@ class BookComplicationService : SuspendingComplicationDataSourceService() {
     }
 
     private fun plain(value: String) = PlainComplicationText.Builder(value).build()
+}
 
-    private fun tapIntent(extra: String?): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (extra != null) intent.putExtra(extra, true)
-        // Extras unterscheiden PendingIntents nicht, deshalb je Ziel ein eigener Code
-        val code = when (extra) {
-            MainActivity.EXTRA_PLAY_LAST -> 1
-            MainActivity.EXTRA_OPEN_PLAYER -> 2
-            else -> 0
-        }
-        return PendingIntent.getActivity(
-            this, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
+/** Öffnet die App; [extra] ist eines der Extras von [MainActivity] oder null. */
+internal fun Context.tapIntent(extra: String?): PendingIntent {
+    val intent = Intent(this, MainActivity::class.java)
+        // Extras unterscheiden PendingIntents nicht. Ohne eigene Aktion je Ziel überschrieben sich
+        // die Extras hier und in den Benachrichtigungen gegenseitig
+        .setAction("dev.shelfwatch.complication.${extra ?: "open"}")
+        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    if (extra != null) intent.putExtra(extra, true)
+    return PendingIntent.getActivity(
+        this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 }

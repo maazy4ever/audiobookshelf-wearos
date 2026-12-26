@@ -54,10 +54,12 @@ class Auth(
             throw LoginException(str(R.string.err_server_unreachable, e.message.orEmpty()))
         }
         val token = user.accessToken ?: user.token ?: throw LoginException(str(R.string.err_no_token))
+        val name = user.username.ifBlank { username.trim() }
         withContext(NonCancellable) {
-            syncer.changeAccount {
-                prefs.saveLogin(server, token, user.refreshToken, user.username.ifBlank { username.trim() }, user.id)
-            }
+            // Vom PC aus geht das ohne Abmelden. Ein noch geladenes Buch bliebe am alten Konto hängen
+            // und würde nicht mehr übertragen
+            if (prefs.isLoggedIn && (server != prefs.serverUrl || !prefs.isSameAccount(name, user.id))) finishPlayback()
+            syncer.changeAccount { prefs.saveLogin(server, token, user.refreshToken, name, user.id) }
         }
         _authExpired.value = false
         _loggedIn.value = true
@@ -71,8 +73,7 @@ class Auth(
     suspend fun logout() = withContext(NonCancellable) {
         _loggedIn.value = false
         mutex.withLock {
-            runCatching { stopPlayback() }
-            runCatching { syncer.flush(SYNC_TIMEOUT_MS) }
+            finishPlayback()
             prefs.refreshToken?.takeIf { it.isNotEmpty() }?.let { token ->
                 withTimeoutOrNull(LOGOUT_TIMEOUT_MS) { runCatching { api.logout(token) } }
             }
@@ -80,6 +81,12 @@ class Auth(
             _authExpired.value = false
             _loggedIn.value = false
         }
+    }
+
+    /** Stoppt die Wiedergabe und überträgt offene Stände des bisherigen Kontos, höchstens 5 s lang. */
+    private suspend fun finishPlayback() {
+        runCatching { stopPlayback() }
+        runCatching { syncer.flush(SYNC_TIMEOUT_MS) }
     }
 
     /** Ohne Schema wird zuerst https, dann http probiert. */

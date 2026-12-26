@@ -61,7 +61,7 @@ class Prefs(context: Context) {
     }
 
     /** Vergleicht mit dem bisher gespeicherten Konto; nach Möglichkeit über die Konto-ID. */
-    private fun isSameAccount(username: String, userId: String?): Boolean {
+    fun isSameAccount(username: String, userId: String?): Boolean {
         val known = this.userId
         return if (known.isNullOrBlank() || userId.isNullOrBlank()) nameKeyOf(username) == nameKey else known == userId
     }

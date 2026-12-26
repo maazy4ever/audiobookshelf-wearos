@@ -6,6 +6,7 @@ internal class FakeWatch : IWatchClient
     public string Device = "Uhr";
     public bool Disposed;
     public List<string> Uploaded = new();
+    public List<(string Server, string User)> Logins = new();
     public Func<Task<WatchStatus>>? OnStatus;
     public Func<Task<List<WatchDownload>>>? OnDownloads;
     public Func<string, CancellationToken, Task>? OnUpload;
@@ -17,7 +18,11 @@ internal class FakeWatch : IWatchClient
         OnDownloads?.Invoke() ?? Task.FromResult(new List<WatchDownload>());
     public Task EnqueueAsync(string itemId, CancellationToken ct) => Task.CompletedTask;
     public Task RemoveAsync(string itemId, CancellationToken ct) => Task.CompletedTask;
-    public Task LoginAsync(string server, string username, string password, CancellationToken ct) => Task.CompletedTask;
+    public Task LoginAsync(string server, string username, string password, CancellationToken ct)
+    {
+        Logins.Add((server, username));
+        return Task.CompletedTask;
+    }
     public Task<List<WatchLocalFile>> LocalFilesAsync(CancellationToken ct) =>
         Task.FromResult(Uploaded.Select(n => new WatchLocalFile(n, 1024)).ToList());
     public Task DeleteLocalAsync(string name, CancellationToken ct) => Task.CompletedTask;
@@ -46,8 +51,7 @@ internal class FakeAbs : IAbsClient
     public List<Request> Requests = new();
     public List<AbsLibrary> Libs = [new() { Id = "a", Name = "A" }, new() { Id = "b", Name = "B" }];
 
-    public string Server => "http://abs";
-    public bool IsLoggedIn => true;
+    public const string Server = "http://abs";
 
     public static AbsItem Item(string id) =>
         new() { Id = id, Media = new AbsMedia { Metadata = new AbsMetadata { Title = "T-" + id } } };

@@ -21,9 +21,6 @@ public class AbsClient : IAbsClient
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private Session? _session;
 
-    public string Server => _session?.Server ?? "";
-    public bool IsLoggedIn => _session != null;
-
     /// <summary>Meldet an; ergänzt bei fehlendem Schema https bzw. http. Liefert die verwendete URL.</summary>
     public async Task<string> LoginAsync(string serverInput, string user, string password, CancellationToken ct = default)
     {
