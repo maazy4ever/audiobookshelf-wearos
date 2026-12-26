@@ -74,7 +74,7 @@
     <string name="dl_waiting">Wartet auf Netz</string>
     <string name="dl_running">Wird geladen</string>
     <string name="delete_download">Download löschen</string>
-    <string name="download">Herunterladen</string>
+    <string name="download">Download</string>
     <string name="unreachable">Server nicht erreichbar: %s</string>
 
     <!-- Downloads -->
