@@ -97,7 +97,7 @@ fun HomeScreen(vm: HomeViewModel, player: PlayerViewModel, session: SessionViewM
         if (home.inProgress.isNotEmpty()) {
             item("h-continue") { Header(stringResource(R.string.continue_listening)) }
             items(home.inProgress, key = { "book-${it.id}" }) { row ->
-                BookButton(row) { open(Routes.item(row.id)) }
+                BookButton(row) { open(Routes.item(row.id, row.title)) }
             }
         }
 

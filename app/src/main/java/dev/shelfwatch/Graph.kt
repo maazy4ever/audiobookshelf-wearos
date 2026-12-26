@@ -19,6 +19,8 @@ import dev.shelfwatch.download.FileDownloader
 import dev.shelfwatch.download.ServiceDownloadLauncher
 import dev.shelfwatch.download.WifiDownloadNetwork
 import dev.shelfwatch.net.WifiRequester
+import dev.shelfwatch.net.defaultNetwork
+import dev.shelfwatch.net.dropIdleConnectionsOn
 import dev.shelfwatch.playback.LocalAudio
 import dev.shelfwatch.playback.PlaybackState
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +32,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 /** Lokalisierter Text aus res/values(-de)/strings.xml – nutzbar in UI und Diensten. */
 fun str(@androidx.annotation.StringRes id: Int, vararg args: Any): String = Graph.app.getString(id, *args)
@@ -88,11 +91,13 @@ object Graph {
         playback = PlaybackState(prefs)
         val clock = ServerClock()
         http = buildHttpClient(prefs, clock, apiProvider = { api }, onAuthExpired = { auth.onExpired() })
-        api = AbsApi(prefs, http, json)
+        // Kurze Antworten: nicht so lange warten wie beim Streamen
+        api = AbsApi(prefs, http.newBuilder().readTimeout(20, TimeUnit.SECONDS).build(), json)
         downloads = DownloadStore(application, json)
         downloadLauncher = ServiceDownloadLauncher(application)
         downloadNotifications = DownloadNotifications(application)
         val cm = application.getSystemService(ConnectivityManager::class.java)
+        appScope.launch { http.dropIdleConnectionsOn(cm.defaultNetwork()) }
         downloadEngine = DownloadEngine(
             application, api, prefs, downloads,
             files = FileDownloader(downloads::freeBytes),

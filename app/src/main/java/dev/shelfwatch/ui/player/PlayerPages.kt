@@ -160,7 +160,7 @@ fun PlayerOptionsScreen(vm: PlayerViewModel, open: (String) -> Unit, close: () -
                 ListButton(
                     label = stringResource(R.string.show_book),
                     icon = R.drawable.ic_book,
-                    onClick = { open(Routes.item(shown.itemId)) },
+                    onClick = { open(Routes.item(shown.itemId, shown.title)) },
                 )
             }
         }

@@ -33,8 +33,9 @@ class ItemViewModelTest {
     private var stand: suspend (String) -> MediaProgress? = { null }
     private val geloescht = mutableListOf<String>()
 
-    private fun vm(id: String) = ItemViewModel(
+    private fun vm(id: String, ausListe: String? = null) = ItemViewModel(
         id, { laden(it) }, { stand(it) }, quelle, downloads, flowOf(emptyMap()), netz, {}, { geloescht += it }, main.dispatcher,
+        ausListe,
     )
 
     @Test
@@ -92,6 +93,18 @@ class ItemViewModelTest {
         vm.deleteDownload()
         runCurrent()
         assertEquals(listOf("a"), geloescht)
+    }
+
+    @Test
+    fun `ohne Netz steht der Titel aus der Liste da`() = runTest {
+        laden = { throw IOException("offline") }
+        val vm = vm("a", ausListe = "Aus der Liste")
+        assertEquals("Aus der Liste", vm.state.value.title)
+        zuschauen(vm.state)
+        vm.refresh()
+        runCurrent()
+        assertEquals("Aus der Liste", vm.state.value.title)
+        assertTrue(vm.state.value.problem is LoadProblem.Offline)
     }
 
     @Test

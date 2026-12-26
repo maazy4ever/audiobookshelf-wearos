@@ -41,7 +41,7 @@ fun DownloadsScreen(vm: DownloadsViewModel, open: (String) -> Unit) {
                     label = row.title ?: stringResource(R.string.audiobook),
                     secondary = listOfNotNull(downloadText(row.state), percent, size).joinToString(" · "),
                     icon = R.drawable.ic_download,
-                    onClick = { open(Routes.item(row.id)) },
+                    onClick = { open(Routes.item(row.id, row.title)) },
                 )
             }
             if (row.state.resumable) {
@@ -67,7 +67,7 @@ fun DownloadsScreen(vm: DownloadsViewModel, open: (String) -> Unit) {
         if (state.done.isNotEmpty() && state.incomplete.isNotEmpty()) {
             item("h-done") { Header(stringResource(R.string.on_watch)) }
         }
-        items(state.done, key = { "done-${it.id}" }) { row -> BookButton(row) { open(Routes.item(row.id)) } }
+        items(state.done, key = { "done-${it.id}" }) { row -> BookButton(row) { open(Routes.item(row.id, row.title)) } }
         if (!state.loading && state.done.isEmpty() && state.incomplete.isEmpty()) {
             item("empty") { BodyText(stringResource(R.string.nothing_downloaded)) }
         }

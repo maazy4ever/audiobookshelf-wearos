@@ -74,7 +74,7 @@ fun SearchScreen(vm: SearchViewModel, open: (String) -> Unit) {
         state.problem?.let { item("problem") { ProblemButton(it, vm::retry) } }
         state.hits?.let { hits ->
             if (hits.isEmpty()) item("empty") { BodyText(stringResource(R.string.search_empty)) }
-            items(hits, key = { "book-${it.id}" }) { row -> BookButton(row) { open(Routes.item(row.id)) } }
+            items(hits, key = { "book-${it.id}" }) { row -> BookButton(row) { open(Routes.item(row.id, row.title)) } }
         }
     }
 }

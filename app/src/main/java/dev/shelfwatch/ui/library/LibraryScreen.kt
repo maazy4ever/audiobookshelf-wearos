@@ -39,7 +39,7 @@ fun LibraryScreen(vm: LibraryViewModel, libraryId: String, name: String, open: (
             )
         }
         items(state.books, key = { "book-${it.id}" }) { row ->
-            BookButton(row) { open(Routes.item(row.id)) }
+            BookButton(row) { open(Routes.item(row.id, row.title)) }
         }
         when {
             state.problem != null -> item("problem") { ProblemButton(state.problem, vm::retry) }

@@ -18,9 +18,11 @@ object Routes {
     const val ARG_NAME = "name"
     const val LIBRARY = "library/{$ARG_ID}?name={$ARG_NAME}"
     const val SEARCH = "search/{$ARG_ID}"
-    const val ITEM = "item/{$ARG_ID}"
+    const val ITEM = "item/{$ARG_ID}?name={$ARG_NAME}"
 
     fun library(id: String, name: String) = "library/${Uri.encode(id)}?name=${Uri.encode(name)}"
     fun search(libraryId: String) = "search/${Uri.encode(libraryId)}"
-    fun item(id: String) = "item/${Uri.encode(id)}"
+
+    /** [title] erscheint, solange die Beschreibung des Buchs fehlt, zum Beispiel ohne Netz. */
+    fun item(id: String, title: String?) = "item/${Uri.encode(id)}?name=${Uri.encode(title.orEmpty())}"
 }

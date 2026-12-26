@@ -8,12 +8,12 @@ import dev.shelfwatch.data.LibraryItem
 import dev.shelfwatch.data.MediaProgress
 import dev.shelfwatch.download.DlState
 import dev.shelfwatch.download.DownloadedItem
+import dev.shelfwatch.net.defaultNetwork
+import dev.shelfwatch.net.onNewNetwork
 import dev.shelfwatch.ui.common.BookProgress
 import dev.shelfwatch.ui.common.LoadProblem
 import dev.shelfwatch.ui.common.ProgressSource
-import dev.shelfwatch.ui.common.defaultNetwork
 import dev.shelfwatch.ui.common.loadProblem
-import dev.shelfwatch.ui.common.onNewNetwork
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +58,8 @@ class ItemViewModel(
     private val startDownload: (String) -> Unit,
     private val removeDownload: (String) -> Unit,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Titel aus der Liste, von der aus die Seite geöffnet wurde */
+    private val listTitle: String? = null,
 ) : ViewModel() {
     private data class Content(val item: LibraryItem? = null, val loading: Boolean = false, val problem: LoadProblem? = null)
 
@@ -70,7 +72,7 @@ class ItemViewModel(
         val downloaded = local?.complete == true
         ItemState(
             id = id,
-            title = media?.metadata?.title ?: local?.title,
+            title = media?.metadata?.title ?: local?.title ?: listTitle,
             author = media?.metadata?.authorName ?: local?.author.orEmpty(),
             durationSec = media?.duration?.takeIf { it > 0 } ?: local?.duration ?: 0.0,
             sizeBytes = media?.audioFiles?.filter { !it.exclude }?.sumOf { it.metadata.size }?.takeIf { it > 0 }
@@ -83,7 +85,7 @@ class ItemViewModel(
             problem = c.problem.takeIf { c.item == null && !downloaded },
             known = c.item != null,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ItemState(id, loading = true))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ItemState(id, title = listTitle, loading = true))
 
     /** Läuft, solange die Seite zu sehen ist. */
     suspend fun keepFresh() {
@@ -129,7 +131,7 @@ class ItemViewModel(
     }
 
     companion object {
-        fun create(id: String, progress: ProgressSource) = ItemViewModel(
+        fun create(id: String, title: String?, progress: ProgressSource) = ItemViewModel(
             id = id,
             fetchItem = Graph.api::item,
             fetchProgress = Graph.syncer::fetchProgress,
@@ -139,6 +141,7 @@ class ItemViewModel(
             network = Graph.app.getSystemService(ConnectivityManager::class.java).defaultNetwork(),
             startDownload = { Graph.downloadEngine.enqueue(it) },
             removeDownload = { Graph.downloadEngine.remove(it) },
+            listTitle = title?.ifBlank { null },
         )
     }
 }

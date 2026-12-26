@@ -7,13 +7,13 @@ import dev.shelfwatch.Graph
 import dev.shelfwatch.data.HomeSnapshot
 import dev.shelfwatch.data.Library
 import dev.shelfwatch.download.DownloadedItem
+import dev.shelfwatch.net.defaultNetwork
+import dev.shelfwatch.net.onNewNetwork
 import dev.shelfwatch.playback.LocalAudio
 import dev.shelfwatch.ui.common.BookRow
 import dev.shelfwatch.ui.common.LoadProblem
 import dev.shelfwatch.ui.common.ProgressSource
-import dev.shelfwatch.ui.common.defaultNetwork
 import dev.shelfwatch.ui.common.loadProblem
-import dev.shelfwatch.ui.common.onNewNetwork
 import dev.shelfwatch.ui.common.toRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

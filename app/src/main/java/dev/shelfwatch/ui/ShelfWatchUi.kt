@@ -82,7 +82,8 @@ private fun Pages(session: SessionViewModel, player: PlayerViewModel, onAlwaysOn
         }
         composable(Routes.ITEM) { entry ->
             val id = entry.arguments?.getString(Routes.ARG_ID).orEmpty()
-            ItemScreen(viewModel(key = id) { ItemViewModel.create(id, session.progress) }, player, open)
+            val title = entry.arguments?.getString(Routes.ARG_NAME)
+            ItemScreen(viewModel(key = id) { ItemViewModel.create(id, title, session.progress) }, player, open)
         }
         composable(Routes.PLAYER) { PlayerScreen(player, open) }
         composable(Routes.PLAYER_CHAPTERS) { ChaptersScreen(player, close = { nav.popBackStack(Routes.PLAYER, false) }) }
