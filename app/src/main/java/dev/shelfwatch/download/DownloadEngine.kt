@@ -91,7 +91,8 @@ class DownloadEngine(
     private val network: DownloadNetwork,
     private val launcher: DownloadLauncher,
     private val scope: CoroutineScope,
-    private val onFinished: (DownloadedItem) -> Unit = {},
+    /** Nach jedem fertigen Buch, solange das Netz noch gehalten wird. Fehler bleiben ohne Folgen. */
+    private val onFinished: suspend (DownloadedItem) -> Unit = {},
     private val freeBytes: () -> Long = store::freeBytes,
     private val limits: Limits = Limits(),
     private val elapsed: () -> Long = SystemClock::elapsedRealtime,
@@ -338,7 +339,7 @@ class DownloadEngine(
     private suspend fun download(run: Run) {
         try {
             val item = if (store.get(run.id) == null) load(run) else null
-            if (end(run, null)) item?.let(onFinished)
+            if (end(run, null)) item?.let { onFinished(it) }
         } catch (e: CancellationException) {
             throw e // abgebrochen oder ohne Host: Zustand ist schon gesetzt
         } catch (e: Exception) {

@@ -48,6 +48,8 @@ class ProgressSyncer(
     private val clock: ServerClock,
     private val scheduler: SyncScheduler,
     private val scope: CoroutineScope,
+    /** Bücher, die ohne Netz starten können und deren Server-Stand deshalb lokal bekannt sein muss */
+    private val downloaded: () -> Set<String> = { emptySet() },
     private val now: () -> Long = System::currentTimeMillis,
     private val elapsed: () -> Long = SystemClock::elapsedRealtime,
 ) {
@@ -208,7 +210,8 @@ class ProgressSyncer(
 
     /**
      * Lädt das Benutzerkonto, trägt eine noch fehlende Konto-ID nach und gleicht alle Bücher ab,
-     * zu denen es einen lokalen Stand gibt.
+     * zu denen es einen lokalen Stand gibt oder die auf der Uhr liegen. Ein nie geöffneter Download
+     * begänne sonst offline bei 0 und überschriebe später den Stand vom Handy.
      */
     suspend fun fetchMe(): AbsUser {
         val epoch = accountEpoch.get()
@@ -224,8 +227,9 @@ class ProgressSyncer(
             }
         }
         if (isSameAccount(epoch) && prefs.userId == me.id) {
+            val offline = downloaded()
             me.mediaProgress
-                .filter { it.episodeId == null && it.libraryItemId in before }
+                .filter { it.episodeId == null && (it.libraryItemId in before || it.libraryItemId in offline) }
                 .forEach { merge(account, it.libraryItemId, before[it.libraryItemId], it) }
         }
         return me

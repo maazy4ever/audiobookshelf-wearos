@@ -26,6 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 
@@ -95,11 +96,18 @@ object Graph {
             network = WifiDownloadNetwork(cm, http, WifiRequester(cm)) { prefs.preferWifiDownloads },
             launcher = downloadLauncher,
             scope = appScope,
-            onFinished = downloadNotifications::finished,
+            onFinished = { item ->
+                downloadNotifications.finished(item)
+                // Damit das Buch auch beim ersten Öffnen ohne Netz an der richtigen Stelle beginnt
+                withTimeoutOrNull(10_000) { syncer.fetchProgress(item.itemId) }
+            },
         )
         uploads = Uploads(application)
         progress = ProgressStore(application, json, prefs)
-        syncer = ProgressSyncer(api, prefs, progress, clock, WorkSyncScheduler(application), appScope)
+        syncer = ProgressSyncer(
+            api, prefs, progress, clock, WorkSyncScheduler(application), appScope,
+            downloaded = { downloads.items.value.filterValues { it.complete }.keys },
+        )
         auth = Auth(application, api, prefs, syncer) { withContext(Dispatchers.Main) { stopPlayback?.invoke() } }
         appScope.launch {
             LocalAudio.removals.collect { if (!it.replaced) playback.forget(it.itemId) }

@@ -94,8 +94,10 @@ class ProgressSyncerTest {
         val server = FakeServer(serverZeit)
         val store = ProgressStore(context, Json { ignoreUnknownKeys = true }, prefs) { serverZeit() + vorsprung }
         val geplant = mutableListOf<Boolean>()
+        var heruntergeladen = emptySet<String>()
         val syncer = ProgressSyncer(
             server, prefs, store, clock, { geplant += it }, test.backgroundScope,
+            downloaded = { heruntergeladen },
             now = { serverZeit() + vorsprung }, elapsed = { test.currentTime + vergangen },
         )
     }
@@ -280,6 +282,15 @@ class ProgressSyncerTest {
         u.syncer.fetchMe()
         assertEquals(300.0, u.store.get("b")!!.currentTime, 0.0)
         assertNull(u.store.get("nie-hier-gehoert"))
+    }
+
+    @Test
+    fun `nie geoeffneter Download kennt den Server-Stand und ueberschreibt ihn offline nicht`() = test { u ->
+        u.heruntergeladen = setOf("vom-pc")
+        u.server.setze("vom-pc", 700.0)
+        u.syncer.fetchMe()
+        assertEquals(700.0, u.syncer.startPosition("vom-pc", 1000.0, serverWaitMs = 0), 0.0)
+        assertFalse(u.store.get("vom-pc")!!.dirty)
     }
 
     // --- H3: Konten -----------------------------------------------------------

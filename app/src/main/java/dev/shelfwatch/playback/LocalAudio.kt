@@ -2,10 +2,12 @@ package dev.shelfwatch.playback
 
 import android.content.Context
 import android.media.MediaMetadataRetriever
+import dev.shelfwatch.download.replaceAtomically
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import java.io.File
+import java.io.IOException
 
 /** Eigene Audiodateien (MP3/Opus), die von der Windows-App auf die Uhr kopiert wurden. */
 object LocalAudio {
@@ -58,10 +60,14 @@ object LocalAudio {
     /** Übernimmt die fertig geschriebene Datei [part] unter [name] und ersetzt dabei eine vorhandene. */
     fun replace(context: Context, part: File, name: String): Boolean {
         val target = fileFor(context, name) ?: return false
-        val existed = target.exists() && target.delete()
-        val moved = part.renameTo(target)
-        if (existed) _removals.tryEmit(Removal(idFor(target.name), replaced = moved))
-        return moved
+        val existed = target.exists()
+        try {
+            part.replaceAtomically(target)
+        } catch (e: IOException) {
+            return false // die bisherige Datei ist noch da
+        }
+        if (existed) _removals.tryEmit(Removal(idFor(target.name), replaced = true))
+        return true
     }
 
     /** Dateiname und Größe aller vorhandenen Dateien, alphabetisch. Nicht im Haupt-Thread aufrufen. */
