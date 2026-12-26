@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import dev.shelfwatch.companion.Uploads
 import dev.shelfwatch.data.AbsApi
 import dev.shelfwatch.data.Auth
+import dev.shelfwatch.data.HomeCache
 import dev.shelfwatch.data.Prefs
 import dev.shelfwatch.data.ProgressStore
 import dev.shelfwatch.data.ProgressSyncer
@@ -61,6 +62,8 @@ object Graph {
         private set
     lateinit var playback: PlaybackState
         private set
+    lateinit var homeCache: HomeCache
+        private set
 
     val json = Json {
         ignoreUnknownKeys = true
@@ -103,6 +106,7 @@ object Graph {
             },
         )
         uploads = Uploads(application)
+        homeCache = HomeCache(application, json)
         progress = ProgressStore(application, json, prefs)
         syncer = ProgressSyncer(
             api, prefs, progress, clock, WorkSyncScheduler(application), appScope,

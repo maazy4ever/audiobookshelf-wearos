@@ -18,6 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -26,6 +27,26 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
+
+/** Bedienung der Wiedergabe durch die Oberfläche (in Tests ersetzbar). */
+interface PlayerControls {
+    val state: StateFlow<PlayerConnection.State>
+    val position: StateFlow<Long>
+
+    fun connect()
+
+    /** Liest [position] einmal neu ein, z. B. im Minutentakt des Always-on-Displays. */
+    fun refreshPosition()
+    fun playItem(itemId: String)
+    fun togglePlay()
+    fun stop()
+    fun seekBy(seconds: Int)
+    fun seekToSec(sec: Double)
+    fun setSpeed(speed: Float)
+    fun setSleepTimer(mode: SleepMode)
+    fun cancelSleepTimer()
+    fun release()
+}
 
 /**
  * Verbindung zum PlaybackService über einen Media3-MediaController, für Oberfläche und Kachel.
@@ -40,7 +61,7 @@ class PlayerConnection(
     private val playback: PlaybackState,
     private val tickMs: Flow<Long>,
     private val connector: (MediaController.Listener) -> ListenableFuture<MediaController>,
-) {
+) : PlayerControls {
     constructor(context: Context, playback: PlaybackState, tickMs: Flow<Long>) : this(playback, tickMs, { listener ->
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         MediaController.Builder(context, token).setListener(listener).buildAsync()
@@ -61,14 +82,14 @@ class PlayerConnection(
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private val _state = MutableStateFlow(State())
-    val state = _state.asStateFlow()
+    override val state = _state.asStateFlow()
 
     /**
      * Wiedergabeposition – separat, damit sich nur die Player-Anzeige ständig neu zeichnet.
      * Läuft nur mit, solange jemand zusieht und gespielt wird, sonst nur bei Ereignissen.
      */
     private val _position = MutableStateFlow(0L)
-    val position = _position.asStateFlow()
+    override val position = _position.asStateFlow()
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = update()
@@ -98,7 +119,7 @@ class PlayerConnection(
         scope.launch { playback.isPlaying.filter { it }.collect { connected() } }
     }
 
-    fun connect() {
+    override fun connect() {
         scope.launch { connected() }
     }
 
@@ -133,6 +154,8 @@ class PlayerConnection(
         _position.value = 0L
     }
 
+    override fun refreshPosition() = updatePosition()
+
     private fun updatePosition() {
         controller?.let { _position.value = it.currentPosition }
     }
@@ -163,13 +186,13 @@ class PlayerConnection(
     private fun send(command: String, args: Bundle = Bundle.EMPTY) =
         run { it.sendCustomCommand(SessionCommand(command, Bundle.EMPTY), args) }
 
-    fun playItem(itemId: String) =
+    override fun playItem(itemId: String) =
         send(PlaybackService.CMD_PLAY_ITEM, Bundle().apply { putString(PlaybackService.ARG_ITEM_ID, itemId) })
 
-    fun stop() = send(PlaybackService.CMD_STOP)
+    override fun stop() = send(PlaybackService.CMD_STOP)
 
     /** Ist kein Buch geladen, startet der Dienst das zuletzt gehörte ([PlaybackState.lastPlayed]). */
-    fun togglePlay() = run { c ->
+    override fun togglePlay() = run { c ->
         if (c.playWhenReady && c.playbackState != Player.STATE_ENDED) {
             c.pause()
         } else {
@@ -181,22 +204,22 @@ class PlayerConnection(
         }
     }
 
-    fun seekBy(seconds: Int) = run { c ->
+    override fun seekBy(seconds: Int) = run { c ->
         val dur = c.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
         c.seekTo((c.currentPosition + seconds * 1000L).coerceIn(0L, dur))
     }
 
-    fun seekToSec(sec: Double) = run { it.seekTo((sec * 1000).toLong().coerceAtLeast(0L)) }
+    override fun seekToSec(sec: Double) = run { it.seekTo((sec * 1000).toLong().coerceAtLeast(0L)) }
 
-    fun setSpeed(speed: Float) = run { it.setPlaybackSpeed(speed) }
+    override fun setSpeed(speed: Float) = run { it.setPlaybackSpeed(speed) }
 
     /** Startet den Sleep-Timer neu; Zustand in [PlaybackState.sleepTimer]. */
-    fun setSleepTimer(mode: SleepMode) =
+    override fun setSleepTimer(mode: SleepMode) =
         send(PlaybackService.CMD_SET_SLEEP_TIMER, Bundle().apply { putString(PlaybackService.ARG_SLEEP_MODE, mode.name) })
 
-    fun cancelSleepTimer() = send(PlaybackService.CMD_CANCEL_SLEEP_TIMER)
+    override fun cancelSleepTimer() = send(PlaybackService.CMD_CANCEL_SLEEP_TIMER)
 
-    fun release() {
+    override fun release() {
         scope.cancel()
         controller?.removeListener(playerListener)
         future?.let { MediaController.releaseFuture(it) }

@@ -88,12 +88,11 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.foundation)
 
-    // Altes Material bleibt bis zum Umstieg der Oberfläche auf Material 3
-    implementation(libs.androidx.wear.compose.material)
     implementation(libs.androidx.wear.compose.material3)
     implementation(libs.androidx.wear.compose.foundation)
     implementation(libs.androidx.wear.compose.navigation)
     implementation(libs.androidx.wear)
+    implementation(libs.androidx.wear.input)
     implementation(libs.androidx.wear.ongoing)
 
     implementation(libs.media3.exoplayer)
@@ -112,4 +111,6 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 }
