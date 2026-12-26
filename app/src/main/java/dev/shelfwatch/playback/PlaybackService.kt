@@ -3,214 +3,179 @@ package dev.shelfwatch.playback
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.SharedPreferences
-import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.annotation.OptIn
-import androidx.media3.common.AudioAttributes
+import androidx.core.app.ServiceCompat
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSourceBitmapLoader
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
-import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.MoreExecutors
-import dev.shelfwatch.BuildConfig
 import dev.shelfwatch.Graph
 import dev.shelfwatch.R
-import dev.shelfwatch.str
-import dev.shelfwatch.data.ApiException
 import dev.shelfwatch.data.Prefs
+import dev.shelfwatch.str
 import dev.shelfwatch.ui.MainActivity
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.IOException
-import java.util.concurrent.Executors
 
 /**
- * Wiedergabe als Foreground-Service (Typ mediaPlayback):
- * - Wakelock + WLAN-Lock während der Wiedergabe (C.WAKE_MODE_NETWORK)
- * - großer Puffer für Streaming über den Bluetooth-Proxy
- * - automatische Wiederholung bei Netzwerkfehlern
+ * Wiedergabe als Foreground-Service (Typ mediaPlayback). Hier liegen nur Lebenszyklus,
+ * MediaSession und Benachrichtigung; die Steuerung übernimmt der [PlaybackController].
+ *
+ * - Wakelock + WLAN-Lock während der Wiedergabe und großer Puffer: [PlayerFactory]
+ * - automatische Wiederholung und Synchronisierung: [PlaybackController]
  * - läuft weiter, wenn die App geschlossen/weggewischt wird
- * - synchronisiert den Fortschritt alle 15 s mit Audiobookshelf (offline: lokal + später)
+ *
+ * [MediaLibraryService] statt MediaSessionService, weil nur darüber die Systemsteuerung nach dem
+ * zuletzt gehörten Buch fragt, wenn der Dienst nicht läuft. Durchsuchen lässt sich nichts.
  */
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
 
     companion object {
         const val CMD_PLAY_ITEM = "dev.shelfwatch.PLAY_ITEM"
         const val CMD_STOP = "dev.shelfwatch.STOP"
+        const val CMD_SET_SLEEP_TIMER = "dev.shelfwatch.SET_SLEEP_TIMER"
+        const val CMD_CANCEL_SLEEP_TIMER = "dev.shelfwatch.CANCEL_SLEEP_TIMER"
         const val ARG_ITEM_ID = "itemId"
-        private const val SYNC_INTERVAL_MS = 15_000L
-        private const val MAX_RETRIES = 40
+        const val ARG_SLEEP_MODE = "sleepMode"
+        private val COMMANDS = listOf(CMD_PLAY_ITEM, CMD_STOP, CMD_SET_SLEEP_TIMER, CMD_CANCEL_SLEEP_TIMER)
+        private const val BUTTON_START_TIMEOUT_MS = 5_000L
     }
 
-    /** Laufendes Hörbuch inkl. Server-Session und gemessener Hörzeit. */
-    private class ActiveBook(val item: PlayableItem) {
-        var sessionId: String? = null
-        private var listenedMs = 0L
-        private var playingSince = 0L
-
-        fun startClock() {
-            if (playingSince == 0L) playingSince = SystemClock.elapsedRealtime()
-        }
-
-        fun stopClock() {
-            if (playingSince != 0L) {
-                listenedMs += SystemClock.elapsedRealtime() - playingSince
-                playingSince = 0L
-            }
-        }
-
-        fun takeListenedSec(): Double {
-            var ms = listenedMs
-            if (playingSince != 0L) {
-                val now = SystemClock.elapsedRealtime()
-                ms += now - playingSince
-                playingSince = now
-            }
-            listenedMs = 0L
-            return ms / 1000.0
-        }
-    }
-
-    private lateinit var player: ExoPlayer
-    private lateinit var mediaSourceFactory: MediaSource.Factory
-    private var mediaSession: MediaSession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var active: ActiveBook? = null
-    private var syncJob: Job? = null
-    private var loadJob: Job? = null
-    private var retryCount = 0
-    private val syncMutex = Mutex()
-    private lateinit var retryWakeLock: PowerManager.WakeLock
+    private lateinit var player: ExoPlayer
+    private lateinit var bookPlayer: BookPlayer
+    private lateinit var controller: PlaybackController
+    private lateinit var notifications: WearMediaNotificationProvider
+    private var session: MediaLibrarySession? = null
+    private var buttonStartJob: Job? = null
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == Prefs.K_PAUSE_ON_DISCONNECT) player.setHandleAudioBecomingNoisy(Graph.prefs.pauseOnDisconnect)
+        when (key) {
+            Prefs.K_PAUSE_ON_DISCONNECT -> player.setHandleAudioBecomingNoisy(Graph.prefs.pauseOnDisconnect)
+            Prefs.K_SKIP_BACK, Prefs.K_SKIP_FORWARD -> {
+                bookPlayer.refresh()
+                updateButtons(Graph.playback.nowPlaying.value)
+            }
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
-        val prefs = Graph.prefs
-        val httpFactory = OkHttpDataSource.Factory(Graph.http)
-            .setUserAgent("ShelfWatch/${BuildConfig.VERSION_NAME}")
-        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
-        mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(10))
-
-        val loadControl = DefaultLoadControl.Builder()
-            // min 60 s, max 10 min Puffer – überbrückt Aussetzer der Bluetooth-/WLAN-Verbindung
-            .setBufferDurationsMs(60_000, 10 * 60_000, 2_500, 5_000)
-            .setTargetBufferBytes(32 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
-
-        player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setLoadControl(loadControl)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
-                    .build(),
-                /* handleAudioFocus = */ true,
-            )
-            .setHandleAudioBecomingNoisy(prefs.pauseOnDisconnect)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setSeekBackIncrementMs(prefs.skipBackSec * 1000L)
-            .setSeekForwardIncrementMs(prefs.skipForwardSec * 1000L)
-            .build()
-        player.playbackParameters = PlaybackParameters(prefs.speed)
-        player.addListener(playerListener)
+        val factory = PlayerFactory(this, Graph.http, Graph.prefs)
+        player = factory.create()
+        controller = PlaybackController(
+            context = this,
+            player = player,
+            setBook = { item, startMs -> factory.setBook(player, item, startMs) },
+            source = PlayableResolver(this, Graph.api, Graph.downloads),
+            syncer = Graph.syncer,
+            progress = Graph.progress,
+            prefs = Graph.prefs,
+            state = Graph.playback,
+            isOnline = ::isOnline,
+            wakeLocks = ::acquireWakeLock,
+            scope = scope,
+            hangover = Graph.appScope,
+            elapsed = SystemClock::elapsedRealtime,
+        )
+        controller.start(Graph.downloads.items, LocalAudio.removals)
+        bookPlayer = BookPlayer(player, Graph.prefs, controller)
 
         val sessionActivity = PendingIntent.getActivity(
             this, 0, MainActivity.playerIntent(this),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val bitmapLoader = CacheBitmapLoader(
-            DataSourceBitmapLoader(
-                MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor()),
-                dataSourceFactory,
-            )
-        )
-        mediaSession = MediaSession.Builder(this, player)
-            .setCallback(sessionCallback)
+        session = MediaLibrarySession.Builder(this, bookPlayer, sessionCallback)
             .setSessionActivity(sessionActivity)
-            .setBitmapLoader(bitmapLoader)
+            .setBitmapLoader(factory.bitmapLoader())
             .build()
-        setMediaNotificationProvider(WearMediaNotificationProvider(this))
+        notifications = WearMediaNotificationProvider(this)
+        setMediaNotificationProvider(notifications)
 
-        retryWakeLock = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ShelfWatch:playbackRetry")
-            .apply { setReferenceCounted(false) }
-        prefs.register(prefListener)
+        scope.launch { Graph.playback.nowPlaying.collect { updateButtons(it) } }
+        Graph.prefs.register(prefListener)
+        Graph.stopPlayback = controller::stop
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
-    /** App weggewischt: Wiedergabe läuft weiter, solange etwas abgespielt wird. */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Von der Kopfhörertaste gestartet: Das System verlangt innerhalb weniger Sekunden den
+        // Vordergrund, das Laden eines Streams kann länger dauern.
+        if (intent?.action == Intent.ACTION_MEDIA_BUTTON && player.mediaItemCount == 0) showLoadingNotification()
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun showLoadingNotification() {
+        ServiceCompat.startForeground(
+            this, notifications.notificationId, notifications.loadingNotification(),
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+        )
+        buttonStartJob?.cancel()
+        buttonStartJob = scope.launch {
+            // Media3 stellt den Tastendruck verzögert zu
+            withTimeoutOrNull(BUTTON_START_TIMEOUT_MS) { Graph.playback.loading.first { it != null } }
+            Graph.playback.loading.first { it == null }
+            if (player.mediaItemCount == 0) {
+                ServiceCompat.stopForeground(this@PlaybackService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
+    }
+
+    /** App weggewischt: Wiedergabe läuft weiter, solange etwas abgespielt oder geladen wird. */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (Graph.playback.loading.value != null) return
         if (!player.playWhenReady || player.mediaItemCount == 0) {
             stopSelf()
         }
     }
 
     override fun onDestroy() {
-        syncNow(closeSession = true)
+        Graph.stopPlayback = null
         Graph.prefs.unregister(prefListener)
-        mediaSession?.run {
-            player.release()
-            release()
-        }
-        mediaSession = null
+        controller.release()
+        session?.release()
+        session = null
+        bookPlayer.release()
         scope.cancel()
-        Graph.nowPlaying.value = null
         super.onDestroy()
     }
 
-    // --- Session-Callback (Befehle aus der UI) --------------------------------
+    // --- Session --------------------------------------------------------------
 
-    private val sessionCallback = object : MediaSession.Callback {
+    private val sessionCallback = object : MediaLibrarySession.Callback {
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
-            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                .add(SessionCommand(CMD_PLAY_ITEM, Bundle.EMPTY))
-                .add(SessionCommand(CMD_STOP, Bundle.EMPTY))
-                .build()
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+            // Eigene Befehle nur für die App selbst
+            if (controller.packageName == packageName) {
+                COMMANDS.forEach { commands.add(SessionCommand(it, Bundle.EMPTY)) }
+            }
             return MediaSession.ConnectionResult.accept(
-                commands,
+                commands.build(),
                 MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS,
             )
         }
@@ -221,288 +186,81 @@ class PlaybackService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            val playback = this@PlaybackService.controller
             when (customCommand.customAction) {
-                CMD_PLAY_ITEM -> args.getString(ARG_ITEM_ID)?.let { playItem(it) }
-                CMD_STOP -> stopAndClear()
+                CMD_PLAY_ITEM -> args.getString(ARG_ITEM_ID)?.let { playback.playItem(it) }
+                CMD_STOP -> playback.stop()
+                CMD_SET_SLEEP_TIMER -> SleepMode.entries.find { it.name == args.getString(ARG_SLEEP_MODE) }
+                    ?.let { playback.setSleepTimer(it) }
+                CMD_CANCEL_SLEEP_TIMER -> playback.cancelSleepTimer()
+                else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
-    }
 
-    // --- Laden & Starten ------------------------------------------------------
-
-    private fun playItem(itemId: String) {
-        val current = active
-        if (current != null && current.item.itemId == itemId && player.playbackState != Player.STATE_IDLE) {
-            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-            player.play()
-            return
-        }
-        loadJob?.cancel()
-        if (current != null) {
-            syncNow(closeSession = true)
-            active = null
-        }
-        Graph.playbackError.value = null
-        Graph.playbackLoading.value = true
-        loadJob = scope.launch {
-            try {
-                val item = withContext(Dispatchers.IO) { resolvePlayable(itemId) }
-                val startSec = withContext(Dispatchers.IO) { resolveStartPosition(item) }
-                val book = ActiveBook(item)
-                active = book
-                retryCount = 0
-                Graph.nowPlaying.value = item
-                player.setHandleAudioBecomingNoisy(Graph.prefs.pauseOnDisconnect)
-                player.setMediaSource(buildSource(item), (startSec * 1000).toLong())
-                player.prepare()
-                player.play()
-                // Server-Session für Statistik & Live-Sync öffnen (auch bei lokalen Dateien)
-                if (!LocalAudio.isLocalId(itemId)) Graph.appScope.launch {
-                    val sid = runCatching { Graph.api.startSession(itemId).id }.getOrNull()
-                    withContext(Dispatchers.Main) { if (active === book) book.sessionId = sid }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Graph.playbackError.value = e.message ?: str(R.string.err_loading)
-            } finally {
-                Graph.playbackLoading.value = false
-            }
+        /**
+         * Angaben für die Systemsteuerung, während nichts geladen ist. Das Abspielen selbst läuft
+         * nicht hierüber, sondern über [PlaybackController.play]; Begründung dort.
+         */
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val last = Graph.playback.lastPlayed.value
+                ?: return Futures.immediateFailedFuture(UnsupportedOperationException("nothing played yet"))
+            val item = PlayerFactory.mediaItem(last.itemId, last.title, last.author, last.coverUri)
+            val positionMs = Graph.progress.get(last.itemId)?.let { (it.currentTime * 1000).toLong() } ?: C.TIME_UNSET
+            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, positionMs))
         }
     }
 
-    /** Eigene MP3/Opus-Datei: keine Server-Anbindung, Dauer aus den Datei-Metadaten. */
-    private fun localPlayable(itemId: String): PlayableItem {
-        val name = itemId.removePrefix(LocalAudio.PREFIX)
-        val file = LocalAudio.fileFor(this, name)?.takeIf { it.exists() }
-            ?: throw IOException(str(R.string.err_file_access))
-        val durSec = LocalAudio.durationSec(file)
-        return PlayableItem(
-            itemId = itemId,
-            title = file.nameWithoutExtension,
-            author = "",
-            duration = durSec,
-            tracks = listOf(PlayTrack(Uri.fromFile(file).toString(), durSec)),
-            chapters = emptyList(),
-            coverUri = null,
-            isLocal = true,
+    /** Hörbuch: Sprungtasten. Eigene Dateien: die üblichen Tasten für vorige/nächste Datei. */
+    private fun updateButtons(item: PlayableItem?) {
+        val buttons = if (item == null || LocalAudio.isLocalId(item.itemId)) emptyList() else listOf(
+            CommandButton.Builder(skipBackIcon(Graph.prefs.skipBackSec))
+                .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+                .setDisplayName(str(R.string.rewind))
+                .setSlots(CommandButton.SLOT_BACK)
+                .build(),
+            CommandButton.Builder(skipForwardIcon(Graph.prefs.skipForwardSec))
+                .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+                .setDisplayName(str(R.string.fast_forward))
+                .setSlots(CommandButton.SLOT_FORWARD)
+                .build(),
         )
+        session?.setMediaButtonPreferences(buttons)
     }
 
-    private suspend fun resolvePlayable(itemId: String): PlayableItem {
-        if (LocalAudio.isLocalId(itemId)) return localPlayable(itemId)
-        Graph.downloads.get(itemId)?.let { return Graph.downloads.toPlayable(it) }
-        val li = try {
-            Graph.api.item(itemId)
-        } catch (e: IOException) {
-            throw IOException(str(R.string.err_offline_not_downloaded, e.message.orEmpty()))
-        }
-        val media = li.media ?: throw IOException(str(R.string.err_no_media))
-        val files = media.audioFiles.filter { !it.exclude }.sortedBy { it.index }
-        if (files.isEmpty()) throw IOException(str(R.string.err_no_audio))
-        return PlayableItem(
-            itemId = itemId,
-            title = media.metadata.title ?: str(R.string.unknown),
-            author = media.metadata.authorName.orEmpty(),
-            duration = media.duration.takeIf { it > 0 } ?: files.sumOf { it.duration },
-            tracks = files.map { PlayTrack(Graph.api.fileUrl(itemId, it.ino), it.duration) },
-            chapters = media.chapters.map { Chapter(it.start, it.end, it.title) },
-            coverUri = Graph.api.coverUrl(itemId, 400),
-            isLocal = false,
-        )
+    private fun skipBackIcon(sec: Int) = when (sec) {
+        5 -> CommandButton.ICON_SKIP_BACK_5
+        10 -> CommandButton.ICON_SKIP_BACK_10
+        15 -> CommandButton.ICON_SKIP_BACK_15
+        30 -> CommandButton.ICON_SKIP_BACK_30
+        else -> CommandButton.ICON_SKIP_BACK
     }
 
-    /** Neuerer Stand gewinnt: lokaler (offline gehörter) oder Server-Fortschritt. */
-    private suspend fun resolveStartPosition(item: PlayableItem): Double {
-        if (LocalAudio.isLocalId(item.itemId)) {
-            val p = Graph.progress.get(item.itemId) ?: return 0.0
-            return if (p.isFinished || (item.duration > 0 && p.currentTime >= item.duration - 5)) 0.0
-            else p.currentTime.coerceAtLeast(0.0)
-        }
-        val local = Graph.progress.get(item.itemId)
-        val server = withTimeoutOrNull(8_000) { runCatching { Graph.api.progress(item.itemId) }.getOrNull() }
-        val useLocal = local != null && (server == null || local.lastUpdate >= server.lastUpdate)
-        if (!useLocal && server != null) Graph.progress.adoptServer(server)
-        val (pos, finished) = when {
-            useLocal -> local!!.currentTime to local.isFinished
-            server != null -> server.currentTime to server.isFinished
-            else -> 0.0 to false
-        }
-        return if (finished || (item.duration > 0 && pos >= item.duration - 5)) 0.0 else pos.coerceAtLeast(0.0)
+    private fun skipForwardIcon(sec: Int) = when (sec) {
+        5 -> CommandButton.ICON_SKIP_FORWARD_5
+        10 -> CommandButton.ICON_SKIP_FORWARD_10
+        15 -> CommandButton.ICON_SKIP_FORWARD_15
+        30 -> CommandButton.ICON_SKIP_FORWARD_30
+        else -> CommandButton.ICON_SKIP_FORWARD
     }
 
-    /** Alle Audiodateien als eine durchgehende Zeitleiste → Position = ABS-currentTime. */
-    private fun buildSource(item: PlayableItem): MediaSource {
-        val metadata = MediaMetadata.Builder()
-            .setTitle(item.title)
-            .setArtist(item.author)
-            .setAlbumTitle(item.title)
-            .setArtworkUri(item.coverUri?.let(Uri::parse))
-            .setIsPlayable(true)
-            .setIsBrowsable(false)
-            .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
-            .build()
-        val main = MediaItem.Builder().setMediaId(item.itemId).setMediaMetadata(metadata).build()
-        val builder = ConcatenatingMediaSource2.Builder()
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setMediaItem(main)
-        item.tracks.forEach { t ->
-            builder.add(MediaItem.fromUri(t.uri), (t.duration * 1000).toLong().coerceAtLeast(1L))
-        }
-        return builder.build()
+    // --- System ---------------------------------------------------------------
+
+    private fun isOnline(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        return cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }
 
-    private fun stopAndClear() {
-        loadJob?.cancel()
-        syncNow(closeSession = true)
-        active = null
-        Graph.nowPlaying.value = null
-        player.stop()
-        player.clearMediaItems()
-    }
-
-    /** Eigene Dateien: nach dem Ende das nächste Lied in der (alphabetischen) Liste starten. */
-    private fun playNextLocal(currentId: String) {
-        val names = LocalAudio.list(this).map { it.first }
-        val next = names.getOrNull(names.indexOf(currentId.removePrefix(LocalAudio.PREFIX)) + 1) ?: return
-        playItem(LocalAudio.idFor(next))
-    }
-
-    // --- Player-Events --------------------------------------------------------
-
-    private val playerListener = object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) {
-            Graph.isPlaying.value = isPlaying
-            val a = active ?: return
-            if (isPlaying) {
-                a.startClock()
-                retryCount = 0
-                Graph.playbackError.value = null
-                startSyncLoop()
-            } else {
-                a.stopClock()
-                syncJob?.cancel()
-                // nur bei echter Pause synchronisieren, nicht bei kurzem Puffern
-                if (!player.playWhenReady) syncNow()
-            }
-        }
-
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED) {
-                val a = active ?: return
-                syncNow(closeSession = true)
-                a.sessionId = null
-                if (LocalAudio.isLocalId(a.item.itemId)) playNextLocal(a.item.itemId)
-            }
-        }
-
-        override fun onPositionDiscontinuity(
-            oldPosition: Player.PositionInfo,
-            newPosition: Player.PositionInfo,
-            reason: Int,
-        ) {
-            if (reason == Player.DISCONTINUITY_REASON_SEEK) saveLocal()
-        }
-
-        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
-            Graph.prefs.speed = playbackParameters.speed
-        }
-
-        override fun onPlayerError(error: PlaybackException) {
-            scheduleRetry(error)
-        }
-    }
-
-    /** Netzwerkfehler o. Ä.: Position sichern und automatisch erneut vorbereiten. */
-    private fun scheduleRetry(error: PlaybackException) {
-        if (active == null) return
-        saveLocal()
-        if (retryCount >= MAX_RETRIES) {
-            Graph.playbackError.value = str(R.string.err_playback_failed, error.errorCodeName)
-            return
-        }
-        retryCount++
-        Graph.playbackError.value = str(R.string.err_retrying, retryCount)
-        retryWakeLock.acquire(90_000)
-        scope.launch {
-            delay((retryCount * 3_000L).coerceAtMost(30_000L))
-            if (player.playerError != null && active != null) {
-                player.prepare() // behält Position und playWhenReady
-            }
-            if (retryWakeLock.isHeld) retryWakeLock.release()
-        }
-    }
-
-    // --- Synchronisation ------------------------------------------------------
-
-    private fun startSyncLoop() {
-        syncJob?.cancel()
-        syncJob = scope.launch {
-            while (isActive) {
-                delay(SYNC_INTERVAL_MS)
-                syncNow()
-            }
-        }
-    }
-
-    private fun currentPositionSec(a: ActiveBook): Double =
-        (player.currentPosition / 1000.0).coerceIn(0.0, a.item.duration.takeIf { it > 0 } ?: Double.MAX_VALUE)
-
-    private fun saveLocal() {
-        val a = active ?: return
-        Graph.progress.put(
-            a.item.itemId, currentPositionSec(a), a.item.duration,
-            player.playbackState == Player.STATE_ENDED,
-            dirty = !LocalAudio.isLocalId(a.item.itemId),
-        )
-    }
-
-    /**
-     * Speichert lokal und überträgt zum Server:
-     * offene Session → /api/session/:id/sync, sonst PATCH /api/me/progress/:id.
-     * Fehlschläge landen in der Offline-Warteschlange (WorkManager).
-     */
-    private fun syncNow(closeSession: Boolean = false) {
-        val a = active ?: return
-        val itemId = a.item.itemId
-        val duration = a.item.duration
-        val finished = player.playbackState == Player.STATE_ENDED
-        val pos = if (finished) duration else currentPositionSec(a)
-        val listened = a.takeListenedSec()
-        val stamp = Graph.progress.put(itemId, pos, duration, finished, dirty = !LocalAudio.isLocalId(itemId))
-        val sid = a.sessionId
-        if (closeSession) a.sessionId = null
-        // Eigene Dateien haben keinen Server-Fortschritt: nur lokal speichern
-        if (LocalAudio.isLocalId(itemId)) return
-
-        Graph.appScope.launch {
-            syncMutex.withLock {
-                try {
-                    var sessionOk = false
-                    if (sid != null && !finished) {
-                        try {
-                            Graph.api.syncSession(sid, pos, listened, duration)
-                            sessionOk = true
-                        } catch (e: ApiException) {
-                            if (e.code != 404) throw e
-                            // Session auf dem Server unbekannt (z. B. Neustart) → direkter Fortschritt
-                            withContext(Dispatchers.Main) { if (a.sessionId == sid) a.sessionId = null }
-                        }
-                    }
-                    if (!sessionOk) Graph.api.updateProgress(itemId, pos, duration, finished)
-                    if (closeSession && sid != null) {
-                        runCatching { Graph.api.closeSession(sid, pos, 0.0, duration) }
-                    }
-                    Graph.progress.markClean(itemId, stamp)
-                    Graph.sync.reportSuccess()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Graph.sync.reportFailure(e)
-                    Graph.sync.schedule()
-                }
-            }
-        }
+    private fun acquireWakeLock(timeoutMs: Long): AutoCloseable {
+        val lock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ShelfWatch:playback")
+            .apply { setReferenceCounted(false) }
+        lock.acquire(timeoutMs)
+        return AutoCloseable { if (lock.isHeld) lock.release() }
     }
 }

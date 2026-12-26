@@ -8,12 +8,18 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>ShelfWatchCompanion</AssemblyName>
     <RootNamespace>ShelfWatchCompanion</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>2.0.0</Version>
     <Product>ShelfWatch Companion</Product>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="ShelfWatchCompanion.Models" />
+    <Using Include="ShelfWatchCompanion.Services" />
   </ItemGroup>
 
 </Project>

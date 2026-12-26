@@ -2,10 +2,12 @@ package dev.shelfwatch.data
 
 import android.os.Build
 import dev.shelfwatch.BuildConfig
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -15,24 +17,48 @@ import java.io.IOException
 class ApiException(val code: Int, message: String) :
     IOException("HTTP $code" + if (message.isNotBlank()) ": $message" else "")
 
+/** Der für den Fortschritts-Abgleich benötigte Teil der Server-API (in Tests ersetzbar). */
+interface ProgressApi {
+    suspend fun me(): AbsUser
+
+    /** null, wenn auf dem Server noch kein Fortschritt existiert. */
+    suspend fun progress(itemId: String): MediaProgress?
+    suspend fun updateProgress(itemId: String, currentTime: Double, duration: Double, isFinished: Boolean)
+
+    /** Öffnet eine Hörsitzung und liefert deren ID. */
+    suspend fun startSession(itemId: String): String
+    suspend fun syncSession(sessionId: String, currentTime: Double, timeListened: Double, duration: Double)
+
+    /** Schließt die Sitzung, ohne den Fortschritt zu ändern. */
+    suspend fun closeSession(sessionId: String)
+}
+
 /** Minimaler Audiobookshelf-REST-Client. */
 class AbsApi(
     private val prefs: Prefs,
     private val client: OkHttpClient,
     private val json: Json,
-) {
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+) : ProgressApi {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
     val baseUrl: String get() = prefs.serverUrl.trimEnd('/')
 
     private fun String.asBody() = toRequestBody(jsonType)
 
-    private suspend fun exec(request: Request): String = withContext(Dispatchers.IO) {
+    private suspend fun exec(request: Request): String = withContext(io) {
         client.newCall(request).await().use { r ->
             val body = r.body?.string().orEmpty()
-            if (!r.isSuccessful) throw ApiException(r.code, body.take(160))
+            if (!r.isSuccessful) throw ApiException(r.code, shortPlainText(body))
             body
         }
+    }
+
+    /** Nur kurze Klartext-Antworten eignen sich als Meldung, keine HTML-Seiten oder JSON. */
+    private fun shortPlainText(body: String): String {
+        val text = body.trim()
+        val usable = text.length <= 160 && text.none { it == '<' || it == '\n' } && !text.startsWith("{") && !text.startsWith("[")
+        return if (usable) text else ""
     }
 
     private fun req(path: String) = Request.Builder().url(baseUrl + path)
@@ -54,6 +80,17 @@ class AbsApi(
                 .build()
         )
         return json.decodeFromString<LoginResponse>(text).user
+    }
+
+    /** Macht den Refresh-Token auf dem Server ungültig. */
+    suspend fun logout(refreshToken: String) {
+        exec(
+            req("/logout")
+                .header(NO_AUTH, "1")
+                .header("x-refresh-token", refreshToken)
+                .post("{}".asBody())
+                .build()
+        )
     }
 
     fun refreshTokensBlocking(plain: OkHttpClient, refreshToken: String): RefreshResult = try {
@@ -79,7 +116,7 @@ class AbsApi(
 
     // --- Bibliothek -----------------------------------------------------------
 
-    suspend fun me(): AbsUser = json.decodeFromString(exec(req("/api/me").build()))
+    override suspend fun me(): AbsUser = json.decodeFromString(exec(req("/api/me").build()))
 
     suspend fun libraries(): List<Library> =
         json.decodeFromString<LibrariesResponse>(exec(req("/api/libraries").build())).libraries
@@ -95,16 +132,28 @@ class AbsApi(
     suspend fun item(id: String): LibraryItem =
         json.decodeFromString(exec(req("/api/items/$id?expanded=1").build()))
 
+    /** Bücher, deren Titel, Autor usw. zum Suchtext passen. */
+    suspend fun search(libraryId: String, query: String, limit: Int = 12): List<LibraryItem> {
+        val url = baseUrl.toHttpUrl().newBuilder()
+            .addPathSegments("api/libraries")
+            .addPathSegment(libraryId)
+            .addPathSegment("search")
+            .addQueryParameter("q", query)
+            .addQueryParameter("limit", limit.toString())
+            .build()
+        val text = exec(Request.Builder().url(url).build())
+        return json.decodeFromString<SearchResponse>(text).book.mapNotNull { it.libraryItem }
+    }
+
     // --- Fortschritt & Sessions ----------------------------------------------
 
-    /** null, wenn auf dem Server noch kein Fortschritt existiert. */
-    suspend fun progress(itemId: String): MediaProgress? = try {
+    override suspend fun progress(itemId: String): MediaProgress? = try {
         json.decodeFromString<MediaProgress>(exec(req("/api/me/progress/$itemId").build()))
     } catch (e: ApiException) {
         if (e.code == 404) null else throw e
     }
 
-    suspend fun updateProgress(itemId: String, currentTime: Double, duration: Double, isFinished: Boolean) {
+    override suspend fun updateProgress(itemId: String, currentTime: Double, duration: Double, isFinished: Boolean) {
         val p = when {
             isFinished -> 1.0
             duration > 0 -> (currentTime / duration).coerceIn(0.0, 1.0)
@@ -114,7 +163,7 @@ class AbsApi(
         exec(req("/api/me/progress/$itemId").patch(body).build())
     }
 
-    suspend fun startSession(itemId: String): PlaybackSessionResponse {
+    override suspend fun startSession(itemId: String): String {
         val body = PlayRequest(
             deviceInfo = DeviceInfo(
                 deviceId = prefs.deviceId,
@@ -129,17 +178,17 @@ class AbsApi(
             ),
         )
         val text = exec(req("/api/items/$itemId/play").post(json.encodeToString(body).asBody()).build())
-        return json.decodeFromString(text)
+        return json.decodeFromString<PlaybackSessionResponse>(text).id
     }
 
-    suspend fun syncSession(sessionId: String, currentTime: Double, timeListened: Double, duration: Double) {
+    override suspend fun syncSession(sessionId: String, currentTime: Double, timeListened: Double, duration: Double) {
         val body = json.encodeToString(SyncRequest(currentTime, timeListened, duration)).asBody()
         exec(req("/api/session/$sessionId/sync").post(body).build())
     }
 
-    suspend fun closeSession(sessionId: String, currentTime: Double, timeListened: Double, duration: Double) {
-        val body = json.encodeToString(SyncRequest(currentTime, timeListened, duration)).asBody()
-        exec(req("/api/session/$sessionId/close").post(body).build())
+    /** Leerer Body: ABS schließt die Sitzung nur; mit Position würde es den Fortschritt überschreiben. */
+    override suspend fun closeSession(sessionId: String) {
+        exec(req("/api/session/$sessionId/close").post("{}".asBody()).build())
     }
 
     // --- URLs -----------------------------------------------------------------

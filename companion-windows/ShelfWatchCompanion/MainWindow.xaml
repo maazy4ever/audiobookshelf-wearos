@@ -7,41 +7,42 @@
     <DockPanel Margin="10">
 
         <!-- Watch connection -->
-        <GroupBox DockPanel.Dock="Top" Header="Pixel Watch" Padding="6">
+        <GroupBox DockPanel.Dock="Top" Header="Pixel Watch" Padding="6" DataContext="{Binding Watch}">
             <StackPanel>
                 <WrapPanel>
                     <Label Content="IP:" />
-                    <TextBox x:Name="WatchIp" Width="130" />
+                    <TextBox Text="{Binding Ip, UpdateSourceTrigger=PropertyChanged}" Width="130" />
                     <Label Content="Port:" />
-                    <TextBox x:Name="WatchPort" Width="60" />
+                    <TextBox Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" Width="60" />
                     <Label Content="Code:" />
                     <PasswordBox x:Name="WatchPin" Width="90" />
-                    <Button x:Name="DiscoverBtn" Content="{x:Static local:L.FindWatch}" Click="Discover_Click" />
-                    <Button x:Name="ConnectBtn" Content="{x:Static local:L.Connect}" Click="Connect_Click" FontWeight="SemiBold" />
+                    <Button Content="{x:Static local:L.FindWatch}" Command="{Binding DiscoverCommand}" />
+                    <Button Content="{x:Static local:L.Connect}" Command="{Binding ConnectCommand}" FontWeight="SemiBold" />
                 </WrapPanel>
-                <TextBlock x:Name="WatchStatusText" Margin="4,8,0,0" TextWrapping="Wrap"
-                           Text="{x:Static local:L.NotConnectedHint}" />
+                <TextBlock Margin="4,8,0,0" TextWrapping="Wrap"
+                           Text="{Binding ConnectionText}" />
             </StackPanel>
         </GroupBox>
 
         <StatusBar DockPanel.Dock="Bottom" Margin="0,6,0,0">
             <StatusBarItem>
-                <TextBlock x:Name="StatusText" />
+                <TextBlock Text="{Binding Status.Text}" />
             </StatusBarItem>
         </StatusBar>
 
         <TabControl Margin="0,8,0,0">
 
             <!-- Downloads on the watch -->
-            <TabItem Header="{x:Static local:L.TabOnWatch}">
+            <TabItem Header="{x:Static local:L.TabOnWatch}" DataContext="{Binding Watch}">
                 <DockPanel Margin="6">
-                    <TextBlock x:Name="NowPlayingText" DockPanel.Dock="Top" Margin="0,0,0,6" />
+                    <TextBlock Text="{Binding NowPlayingText}" DockPanel.Dock="Top" Margin="0,0,0,6" />
                     <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
-                        <Button Content="{x:Static local:L.RemoveSelected}" Click="RemoveDownload_Click" />
-                        <Button Content="{x:Static local:L.Refresh}" Click="Refresh_Click" />
-                        <TextBlock x:Name="StorageText" VerticalAlignment="Center" Margin="12,0" />
+                        <Button Content="{x:Static local:L.RemoveSelected}" Command="{Binding RemoveDownloadsCommand}"
+                                CommandParameter="{Binding SelectedItems, ElementName=DownloadsGrid}" />
+                        <Button Content="{x:Static local:L.Refresh}" Command="{Binding PollCommand}" />
+                        <TextBlock Text="{Binding StorageText}" VerticalAlignment="Center" Margin="12,0" />
                     </WrapPanel>
-                    <DataGrid x:Name="DownloadsGrid" AutoGenerateColumns="False" IsReadOnly="True"
+                    <DataGrid x:Name="DownloadsGrid" ItemsSource="{Binding Downloads}" AutoGenerateColumns="False" IsReadOnly="True"
                               CanUserAddRows="False" HeadersVisibility="Column" SelectionMode="Extended"
                               GridLinesVisibility="Horizontal">
                         <DataGrid.Columns>
@@ -68,39 +69,49 @@
             </TabItem>
 
             <!-- Account & library -->
-            <TabItem Header="{x:Static local:L.TabLibrary}">
+            <TabItem Header="{x:Static local:L.TabLibrary}" DataContext="{Binding Library}">
                 <DockPanel Margin="6">
                     <GroupBox DockPanel.Dock="Top" Header="{x:Static local:L.AbsAccount}" Padding="6">
                         <StackPanel>
                             <WrapPanel>
                                 <Label Content="{x:Static local:L.Server}" />
-                                <TextBox x:Name="AbsServer" Width="240" />
+                                <TextBox Text="{Binding Server, UpdateSourceTrigger=PropertyChanged}" Width="240" />
                                 <Label Content="{x:Static local:L.User}" />
-                                <TextBox x:Name="AbsUser" Width="120" />
+                                <TextBox Text="{Binding User, UpdateSourceTrigger=PropertyChanged}" Width="120" />
                                 <Label Content="{x:Static local:L.Password}" />
                                 <PasswordBox x:Name="AbsPassword" Width="120" />
-                                <Button Content="{x:Static local:L.SignIn}" Click="AbsLogin_Click" />
-                                <Button Content="{x:Static local:L.SignInOnWatch}" Click="WatchLogin_Click" />
+                                <Button Content="{x:Static local:L.SignIn}" Command="{Binding SignInCommand}" />
+                                <Button Content="{x:Static local:L.SignInOnWatch}" Command="{Binding SignInOnWatchCommand}" />
                             </WrapPanel>
-                            <TextBlock x:Name="AbsStatusText" Margin="4,6,0,0" TextWrapping="Wrap"
-                                       Text="{x:Static local:L.CredentialsHint}" />
+                            <TextBlock Margin="4,6,0,0" TextWrapping="Wrap"
+                                       Text="{Binding AccountText}" />
                         </StackPanel>
                     </GroupBox>
                     <WrapPanel DockPanel.Dock="Top" Margin="0,8,0,6">
                         <Label Content="{x:Static local:L.Library}" />
-                        <ComboBox x:Name="LibraryBox" Width="200" SelectionChanged="Library_Changed" />
+                        <ComboBox Width="200" ItemsSource="{Binding Libraries}" SelectedItem="{Binding SelectedLibrary}" />
                         <Label Content="{x:Static local:L.Search}" Margin="12,0,0,0" />
-                        <TextBox x:Name="SearchBox" Width="220" KeyDown="Search_KeyDown" />
-                        <Button Content="{x:Static local:L.SearchButton}" Click="Search_Click" />
+                        <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Width="220">
+                            <TextBox.InputBindings>
+                                <KeyBinding Key="Enter" Command="{Binding SearchCommand}" />
+                            </TextBox.InputBindings>
+                        </TextBox>
+                        <Button Content="{x:Static local:L.SearchButton}" Command="{Binding SearchCommand}" />
                     </WrapPanel>
                     <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
-                        <Button Content="{x:Static local:L.DownloadToWatch}" Click="DownloadToWatch_Click" FontWeight="SemiBold" />
-                        <Button x:Name="MoreBtn" Content="{x:Static local:L.LoadMore}" Click="More_Click" IsEnabled="False" />
-                        <TextBlock x:Name="LibCountText" VerticalAlignment="Center" Margin="12,0" />
+                        <Button Content="{x:Static local:L.DownloadToWatch}" FontWeight="SemiBold"
+                                Command="{Binding DownloadToWatchCommand}"
+                                CommandParameter="{Binding SelectedItems, ElementName=BooksGrid}" />
+                        <Button Content="{x:Static local:L.LoadMore}" Command="{Binding LoadMoreCommand}" />
+                        <TextBlock Text="{Binding CountText}" VerticalAlignment="Center" Margin="12,0" />
                     </WrapPanel>
-                    <DataGrid x:Name="BooksGrid" AutoGenerateColumns="False" IsReadOnly="True"
+                    <DataGrid x:Name="BooksGrid" ItemsSource="{Binding Books}" AutoGenerateColumns="False" IsReadOnly="True"
                               CanUserAddRows="False" HeadersVisibility="Column" SelectionMode="Extended"
-                              GridLinesVisibility="Horizontal" MouseDoubleClick="Books_DoubleClick">
+                              GridLinesVisibility="Horizontal">
+                        <DataGrid.InputBindings>
+                            <MouseBinding MouseAction="LeftDoubleClick" Command="{Binding DownloadToWatchCommand}"
+                                          CommandParameter="{Binding SelectedItems, ElementName=BooksGrid}" />
+                        </DataGrid.InputBindings>
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="{x:Static local:L.ColTitle}" Binding="{Binding Title}" Width="2*" />
                             <DataGridTextColumn Header="{x:Static local:L.ColAuthor}" Binding="{Binding Author}" Width="*" />
@@ -112,17 +123,30 @@
                 </DockPanel>
             </TabItem>
             <!-- Local audio files (MP3 / Opus) -->
-            <TabItem Header="{x:Static local:L.TabLocal}">
-                <DockPanel Margin="6">
+            <TabItem Header="{x:Static local:L.TabLocal}" DataContext="{Binding LocalFiles}"
+                     AllowDrop="True" DragOver="Local_DragOver" Drop="Local_Drop">
+                <DockPanel Margin="6" Background="Transparent"
+                           AllowDrop="True" DragOver="Local_DragOver" Drop="Local_Drop">
                     <WrapPanel DockPanel.Dock="Top">
-                        <Button Content="{x:Static local:L.AddFiles}" Click="AddLocal_Click" FontWeight="SemiBold" />
-                        <Button Content="{x:Static local:L.RemoveSelectedLocal}" Click="RemoveLocal_Click" />
-                        <Button Content="{x:Static local:L.Refresh}" Click="RefreshLocal_Click" />
-                        <TextBlock x:Name="LocalInfoText" VerticalAlignment="Center" Margin="12,0" />
+                        <Button Content="{x:Static local:L.AddFiles}" Command="{Binding AddFilesCommand}" FontWeight="SemiBold" />
+                        <Button Content="{x:Static local:L.RemoveSelectedLocal}" Command="{Binding RemoveFilesCommand}"
+                                CommandParameter="{Binding SelectedItems, ElementName=LocalGrid}" />
+                        <Button Content="{x:Static local:L.Refresh}" Command="{Binding RefreshCommand}" />
+                        <TextBlock Text="{Binding InfoText}" VerticalAlignment="Center" Margin="12,0" />
                     </WrapPanel>
                     <TextBlock DockPanel.Dock="Top" Margin="0,6,0,6" TextWrapping="Wrap"
                                Text="{x:Static local:L.LocalHint}" />
-                    <DataGrid x:Name="LocalGrid" AutoGenerateColumns="False" IsReadOnly="True"
+                    <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0"
+                               Visibility="{Binding IsUploading, Converter={StaticResource BoolToVisibility}}">
+                        <Button DockPanel.Dock="Right" Content="{x:Static local:L.Cancel}" Command="{Binding CancelUploadCommand}" />
+                        <Grid>
+                            <ProgressBar Value="{Binding UploadPercent, Mode=OneWay}" Maximum="100" Height="22"
+                                         Foreground="{StaticResource Accent}" />
+                            <TextBlock Text="{Binding UploadPercent, StringFormat={}{0} %}" HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                    </DockPanel>
+                    <DataGrid x:Name="LocalGrid" ItemsSource="{Binding Files}" AutoGenerateColumns="False" IsReadOnly="True"
                               CanUserAddRows="False" HeadersVisibility="Column" SelectionMode="Extended"
                               GridLinesVisibility="Horizontal">
                         <DataGrid.Columns>

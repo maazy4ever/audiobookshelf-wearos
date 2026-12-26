@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vorschau der Kachel in der Kachelauswahl: Titel, Balken, Restzeit und Abspielknopf -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp" android:height="192dp"
+    android:viewportWidth="192" android:viewportHeight="192">
+    <path android:fillColor="#FF000000" android:pathData="M96,0a96,96 0,1 1,0 192a96,96 0,1 1,0 -192z" />
+    <path android:fillColor="#FFC4C7C5" android:pathData="M72,30h48v8h-48z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M40,56h112v10h-112zM56,72h80v10h-80z" />
+    <path android:fillColor="#FF333537" android:pathData="M34,93h124v7h-124z" />
+    <path android:fillColor="#FFA8C7FA" android:pathData="M34,93h52v7h-52z" />
+    <path android:fillColor="#FFC4C7C5" android:pathData="M58,109h76v7h-76z" />
+    <path android:fillColor="#FFA8C7FA" android:pathData="M38,140Q96,126 154,140Q138,184 96,186Q54,184 38,140z" />
+    <path android:fillColor="#FF062E6F" android:pathData="M89,145v22l18,-11z" />
+</vector>

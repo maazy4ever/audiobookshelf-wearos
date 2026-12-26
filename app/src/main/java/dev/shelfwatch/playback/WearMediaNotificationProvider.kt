@@ -1,5 +1,8 @@
 package dev.shelfwatch.playback
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import androidx.core.app.NotificationCompat
@@ -24,8 +27,23 @@ import dev.shelfwatch.ui.MainActivity
 class WearMediaNotificationProvider(private val context: Context) :
     DefaultMediaNotificationProvider(context) {
 
+    /** Von Media3 benutzte ID; die geladene Wiedergabe ersetzt damit [loadingNotification]. */
+    val notificationId: Int = DEFAULT_NOTIFICATION_ID
+
     init {
         setSmallIcon(R.drawable.ic_book)
+    }
+
+    /** Überbrückt das Laden, wenn der Dienst per Kopfhörertaste gestartet wurde. */
+    fun loadingNotification(): Notification {
+        val channel = notificationChannelInfo
+        context.getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(channel.id, channel.name, NotificationManager.IMPORTANCE_LOW))
+        return NotificationCompat.Builder(context, channel.id)
+            .setSmallIcon(R.drawable.ic_book)
+            .setContentTitle(str(R.string.loading))
+            .setOnlyAlertOnce(true)
+            .build()
     }
 
     override fun addNotificationActions(
