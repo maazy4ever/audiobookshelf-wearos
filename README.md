@@ -19,18 +19,27 @@ Get the latest version from **[Releases](../../releases/latest)**:
 ## Features
 
 - **Sign in** with username/password. Supports legacy tokens (ABS < 2.26) and JWT with automatic refresh (ABS ≥ 2.26).
-- **Continue listening, libraries, audiobook details**, covers and progress in %
+- **Interface in Wear Material 3**
+- **Continue listening, libraries, audiobook details**, covers and progress in %. Libraries load more books as you scroll.
+- **Search** a library by voice or keyboard
+- **Home screen** appears immediately with the last loaded content and also works offline
+- **Tile and complication** for the last played book; tapping resumes playback
 - **Streaming** or **offline playback** of downloaded audiobooks
 - **Progress sync**
   - While playing: every 15 s and on pause, end and book change via an ABS playback session. Listening time also shows up in the ABS statistics.
   - Offline progress is stored locally and synced automatically once the network is back (WorkManager).
+  - Progress belongs to the account, so different accounts do not overwrite each other.
   - On conflicts the newer position wins, e.g. if you kept listening on your phone afterwards.
-  - Sync status is visible: dot in the player (green = synced, orange = pending) and a line like "✓ Synced 12 s ago".
+  - Sync status is visible in the player options: last sync, changes not sent yet and the last error.
 - **Downloads**
   - Run as a foreground service, also with the display off.
-  - Interrupted files are resumed (HTTP range requests).
+  - After a network loss they continue at the same position (HTTP range requests). After 30 min without progress they pause and continue when you open the app or once Wi-Fi is available.
+  - Incomplete downloads are listed on the watch and can be resumed or deleted. A full storage is reported clearly.
   - Prefers **Wi-Fi**, because the Bluetooth proxy through the phone is very slow. Falls back to the default network if that fails.
-- **Player**: ±15/30 s (configurable), previous/next chapter, speed 0.75×–2×, **crown = volume**, Bluetooth pairing right from the player
+- **Player**: ±15/30 s (configurable), previous/next chapter, chapter list and time left in the chapter, speed 0.75×–2×, **crown = volume**, Bluetooth pairing right from the player
+- **Sleep timer**: 15/30/45/60 min or end of chapter, fading out at the end
+- **Headphone buttons**: next/previous skip forward/back; play resumes the last book even after the app has been closed
+- **Own MP3/Opus files** (added with the Windows app) can be played and deleted on the watch
 
 ## Downloads that never fall asleep
 
@@ -39,7 +48,7 @@ Get the latest version from **[Releases](../../releases/latest)**:
 | Foreground service (`dataSync`) + Wear **Ongoing Activity** | The system does not kill the download process |
 | Partial wake lock (12 h, renewed per audiobook) + high-perf Wi-Fi lock | CPU and Wi-Fi stay active with the display off |
 | Explicitly requested Wi-Fi network | Wear OS keeps Wi-Fi on while the request is active; re-requested if lost |
-| Disconnect → wait for network → resume via HTTP range | No restart of the file; gives up only after **30 min without any progress** |
+| Disconnect → wait for network → resume via HTTP range | No restart of the file; pauses only after **30 min without any progress** |
 | Persistent queue + `START_STICKY` | Continues after a process kill/reboot (at the latest when the app is opened again) |
 | Android 15+: 6 h limit for data sync is handled cleanly | Download pauses, progress is kept and resumed later |
 | On the first download: prompt to disable battery optimization | Doze does not throttle the app |
@@ -72,7 +81,7 @@ Get the latest version from **[Releases](../../releases/latest)**:
    ```powershell
    adb pair 192.168.x.x:PAIRPORT      # enter the code
    adb connect 192.168.x.x:PORT       # port from "Wireless debugging"
-   adb install -r ShelfWatch-1.0.0.apk
+   adb install -r ShelfWatch-<version>.apk
    ```
 
 ## Windows companion app
@@ -82,6 +91,8 @@ Features:
 - **Remove or cancel** downloads on the watch
 - Enter **Audiobookshelf credentials** (server, username, password) and **send them to the watch** ("Sign in on watch")
 - **Browse the library** and **start downloads on the watch** (multi-select or double-click)
+- **Upload own MP3/Opus files** (button or drag & drop) with progress and cancel
+- Lets you choose if several watches are found
 - Shows the watch's storage, sync status and current playback
 
 How to use:
@@ -99,11 +110,15 @@ Technical details and security:
 
 ## Building
 
-**Watch app** – requires JDK 17 and the Android SDK (platform 35). `JAVA_HOME` must point to the JDK, and `ANDROID_HOME` or `local.properties` (`sdk.dir=…`) to the SDK.
+**Watch app** – requires JDK 17 and the Android SDK (platform 37.1). `JAVA_HOME` must point to the JDK, and `ANDROID_HOME` or `local.properties` (`sdk.dir=…`) to the SDK.
 
 ```powershell
 .\gradlew.bat assembleDebug
 # → app\build\outputs\apk\debug\app-debug.apk
+
+.\gradlew.bat testDebugUnitTest                  # unit tests
+.\gradlew.bat lintDebug                          # lint
+.\gradlew.bat assembleRelease -PdebugSigned      # check the release build (R8), debug key
 ```
 
 Release builds are signed with the key from `keystore.properties` (not part of the repository: `storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without that file, the debug key is used.
@@ -113,8 +128,9 @@ Optionally pre-fill the server URL so you don't have to type it on the watch: se
 **Windows companion** – requires the .NET 8 SDK:
 
 ```powershell
-cd companion-windows\ShelfWatchCompanion
-dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o ..\publish
+dotnet build companion-windows\ShelfWatchCompanion
+dotnet test companion-windows\ShelfWatchCompanion.Tests
+dotnet publish companion-windows\ShelfWatchCompanion -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o companion-windows\publish
 ```
 
 GitHub Actions builds the watch APK and the Windows EXE on every push; both are attached as artifacts of the workflow run.

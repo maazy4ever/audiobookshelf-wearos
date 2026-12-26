@@ -10,7 +10,9 @@ Dazu eine Windows-Companion-App (C#, WPF), die die Uhr im WLAN einrichtet und Da
   - `download/`: Download-Dienst und Ablage der Bücher
   - `playback/`: Wiedergabedienst (Media3), Player-Anbindung, eigene Audiodateien
   - `companion/`: HTTP-Schnittstelle der Uhr für die Windows-App
-  - `ui/`: Oberfläche (Compose) und ViewModel
+  - `net/`: gemeinsame WLAN-Anforderung
+  - `surface/`: Kachel und Komplikation
+  - `ui/`: Oberfläche (Compose), ein Ordner je Bereich mit eigenem ViewModel, Gemeinsames in `common/`
 - `app/src/main/res/`: Texte (`values/` Englisch, `values-de/` Deutsch), Symbole
 - `app/src/test/`: Unit-Tests (JUnit 4, Robolectric auf SDK 34, MockWebServer)
 - `gradle/libs.versions.toml`: alle Bibliotheks- und Plugin-Versionen
