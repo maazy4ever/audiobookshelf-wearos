@@ -175,13 +175,13 @@ class ProgressSyncer(
     }
 
     /**
-     * Startposition in Sekunden: gleicht mit dem Server ab, falls er innerhalb von 8 s antwortet.
-     * Beendete Bücher beginnen von vorn.
+     * Startposition in Sekunden: gleicht mit dem Server ab, falls er innerhalb von [serverWaitMs]
+     * antwortet; mit 0 zählt sofort der lokale Stand. Beendete Bücher beginnen von vorn.
      */
-    suspend fun startPosition(itemId: String, durationSec: Double): Double {
-        if (!LocalAudio.isLocalId(itemId)) {
+    suspend fun startPosition(itemId: String, durationSec: Double, serverWaitMs: Long = START_TIMEOUT_MS): Double {
+        if (serverWaitMs > 0 && !LocalAudio.isLocalId(itemId)) {
             try {
-                withTimeoutOrNull(START_TIMEOUT_MS) { fetchProgress(itemId) }
+                withTimeoutOrNull(serverWaitMs) { fetchProgress(itemId) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -315,11 +315,19 @@ class ProgressSyncer(
 
     /** Wartet auf alle gemeldeten Stände und holt Offenes nach. false = nicht alles geschafft. */
     suspend fun flush(timeoutMs: Long): Boolean = withTimeoutOrNull(timeoutMs) {
+        awaitReported()
+        pushPending()
+    } ?: false
+
+    /**
+     * Wartet, bis alle bisherigen Meldungen übertragen oder gescheitert sind. Damit weiß die
+     * Wiedergabe, wie lange sie die Uhr nach einer Pause wach halten muss.
+     */
+    suspend fun awaitReported() {
         val done = CompletableDeferred<Unit>()
         jobs.trySend { done.complete(Unit) }
         done.await()
-        pushPending()
-    } ?: false
+    }
 
     /**
      * Führt [change] (Anmelden, Abmelden) aus, während garantiert nichts gesendet wird. Eine laufende
@@ -519,7 +527,7 @@ class ProgressSyncer(
     }
 
     private companion object {
-        const val START_TIMEOUT_MS = 8_000L
+        const val START_TIMEOUT_MS = 3_000L
 
         /** So lange nach dem Speichern gilt ein Stand als sicher neuer als der des Servers. */
         const val FRESH_MS = 30_000L

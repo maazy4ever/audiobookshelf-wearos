@@ -117,6 +117,11 @@
     <string name="err_loading">Error while loading</string>
     <string name="err_playback_failed">Playback failed: %s</string>
     <string name="err_retrying">Connection problem – retrying (%d)…</string>
+    <string name="err_book_gone">This audiobook is no longer on the server</string>
+    <string name="err_no_permission">Access denied by the server</string>
+    <string name="err_unplayable">This file cannot be played</string>
+    <string name="err_file_removed">The file was deleted or replaced</string>
+    <string name="err_download_deleted">Download deleted and server unreachable</string>
     <string name="dl_preparing">Preparing download…</string>
     <string name="dl_time_limit">Time limit reached – will resume later</string>
     <string name="dl_done">Download complete</string>

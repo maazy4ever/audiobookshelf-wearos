@@ -260,7 +260,7 @@ class ProgressSyncerTest {
         assertEquals(700.0, u.syncer.startPosition("b", 1000.0), 0.0)
         u.server.sperre = CompletableDeferred()
         assertEquals(700.0, u.syncer.startPosition("b", 1000.0), 0.0)
-        assertEquals(8_000, currentTime)
+        assertEquals(3_000, currentTime)
     }
 
     @Test

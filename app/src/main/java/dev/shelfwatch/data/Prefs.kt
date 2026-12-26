@@ -3,6 +3,10 @@ package dev.shelfwatch.data
 import android.content.Context
 import android.content.SharedPreferences
 import dev.shelfwatch.BuildConfig
+import dev.shelfwatch.playback.LastPlayed
+import dev.shelfwatch.playback.LocalAudio
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.util.UUID
 
 class Prefs(context: Context) {
@@ -51,7 +55,14 @@ class Prefs(context: Context) {
             .putString(K_REFRESH, refresh)
             .putString("username", username)
             .putString(K_USER_ID, userId?.takeIf { it.isNotBlank() })
+            .apply { if (!isSameAccount(username, userId)) forgetServerBook() }
             .commit()
+    }
+
+    /** Vergleicht mit dem bisher gespeicherten Konto; nach Möglichkeit über die Konto-ID. */
+    private fun isSameAccount(username: String, userId: String?): Boolean {
+        val known = this.userId
+        return if (known.isNullOrBlank() || userId.isNullOrBlank()) nameKeyOf(username) == nameKey else known == userId
     }
 
     /** Speichert erneuerte Tokens, aber nur, wenn inzwischen kein anderes Konto angemeldet wurde. */
@@ -65,7 +76,17 @@ class Prefs(context: Context) {
     /** Abmelden: Name und Konto-ID bleiben, damit offene Stände zugeordnet bleiben. */
     @Synchronized
     fun clearTokens() {
-        sp.edit().remove(K_ACCESS).remove(K_REFRESH).commit()
+        sp.edit().remove(K_ACCESS).remove(K_REFRESH).apply { forgetServerBook() }.commit()
+    }
+
+    /** Zuletzt gehört, zum Fortsetzen nach beendetem Dienst. Abmelden und Kontowechsel vergessen Bücher vom Server. */
+    var lastPlayed: LastPlayed?
+        get() = sp.getString(K_LAST_PLAYED, null)?.let { runCatching { json.decodeFromString<LastPlayed>(it) }.getOrNull() }
+        @Synchronized
+        set(v) { sp.edit().putString(K_LAST_PLAYED, v?.let { json.encodeToString(it) }).apply() }
+
+    private fun SharedPreferences.Editor.forgetServerBook() {
+        if (lastPlayed?.let { LocalAudio.isLocalId(it.itemId) } != true) remove(K_LAST_PLAYED)
     }
 
     val deviceId: String
@@ -78,12 +99,12 @@ class Prefs(context: Context) {
         set(v) { sp.edit().putFloat("speed", v).apply() }
 
     var skipBackSec: Int
-        get() = sp.getInt("skipBack", 15)
-        set(v) { sp.edit().putInt("skipBack", v).apply() }
+        get() = sp.getInt(K_SKIP_BACK, 15)
+        set(v) { sp.edit().putInt(K_SKIP_BACK, v).apply() }
 
     var skipForwardSec: Int
-        get() = sp.getInt("skipForward", 30)
-        set(v) { sp.edit().putInt("skipForward", v).apply() }
+        get() = sp.getInt(K_SKIP_FORWARD, 30)
+        set(v) { sp.edit().putInt(K_SKIP_FORWARD, v).apply() }
 
     var pauseOnDisconnect: Boolean
         get() = sp.getBoolean(K_PAUSE_ON_DISCONNECT, true)
@@ -127,6 +148,8 @@ class Prefs(context: Context) {
         downloadQueue = downloadQueue - id
     }
 
+    private val json = Json { ignoreUnknownKeys = true }
+
     val isLoggedIn: Boolean
         get() = !accessToken.isNullOrEmpty() && serverUrl.isNotEmpty()
 
@@ -142,6 +165,9 @@ class Prefs(context: Context) {
         const val K_REFRESH = "refreshToken"
         const val K_USER_ID = "userId"
         const val K_PAUSE_ON_DISCONNECT = "pauseOnDisconnect"
+        const val K_SKIP_BACK = "skipBack"
+        const val K_SKIP_FORWARD = "skipForward"
+        const val K_LAST_PLAYED = "lastPlayed"
 
         /** ABS unterscheidet bei Benutzernamen nicht zwischen Groß- und Kleinschreibung. */
         fun nameKeyOf(username: String?) = "name:" + username.orEmpty().trim().lowercase()

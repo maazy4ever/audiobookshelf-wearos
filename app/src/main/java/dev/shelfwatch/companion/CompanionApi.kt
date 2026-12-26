@@ -191,7 +191,7 @@ class CompanionApi(private val context: Context, private val onRequest: (String)
 
     private fun status(): CStatus {
         val prefs = Graph.prefs
-        val now = Graph.nowPlaying.value
+        val now = Graph.playback.nowPlaying.value
         val sync = Graph.syncer.status.value
         return CStatus(
             device = deviceName(),
@@ -210,7 +210,7 @@ class CompanionApi(private val context: Context, private val onRequest: (String)
                     title = it.title,
                     positionSec = Graph.progress.get(it.itemId)?.currentTime ?: 0.0,
                     durationSec = it.duration,
-                    playing = Graph.isPlaying.value,
+                    playing = Graph.playback.isPlaying.value,
                 )
             },
         )
@@ -278,9 +278,7 @@ class CompanionApi(private val context: Context, private val onRequest: (String)
             part.delete()
             return 400 to err(str(R.string.err_local_incomplete))
         }
-        val target = java.io.File(dir, name)
-        if (target.exists()) target.delete()
-        if (!part.renameTo(target)) {
+        if (!LocalAudio.replace(context, part, name)) {
             part.delete()
             return 500 to err(str(R.string.err_local_save))
         }
@@ -289,8 +287,7 @@ class CompanionApi(private val context: Context, private val onRequest: (String)
     }
 
     private fun deleteLocal(raw: String): Pair<Int, String> {
-        val file = LocalAudio.fileFor(context, raw) ?: return 400 to err(str(R.string.err_invalid_id))
-        if (file.exists()) file.delete()
+        if (!LocalAudio.delete(context, raw)) return 400 to err(str(R.string.err_invalid_id))
         return 200 to ok()
     }
 

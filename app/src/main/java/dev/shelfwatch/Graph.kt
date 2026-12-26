@@ -10,12 +10,13 @@ import dev.shelfwatch.data.ServerClock
 import dev.shelfwatch.data.WorkSyncScheduler
 import dev.shelfwatch.data.buildHttpClient
 import dev.shelfwatch.download.DownloadStore
-import dev.shelfwatch.playback.PlayableItem
+import dev.shelfwatch.playback.LocalAudio
+import dev.shelfwatch.playback.PlaybackState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -41,6 +42,8 @@ object Graph {
         private set
     lateinit var auth: Auth
         private set
+    lateinit var playback: PlaybackState
+        private set
 
     val json = Json {
         ignoreUnknownKeys = true
@@ -54,10 +57,6 @@ object Graph {
 
     val loggedIn: StateFlow<Boolean> get() = auth.loggedIn
     val authExpired: StateFlow<Boolean> get() = auth.authExpired
-    val nowPlaying = MutableStateFlow<PlayableItem?>(null)
-    val playbackError = MutableStateFlow<String?>(null)
-    val playbackLoading = MutableStateFlow(false)
-    val isPlaying = MutableStateFlow(false)
 
     /** Vom laufenden Wiedergabedienst gesetzt: meldet den letzten Stand und stoppt (Haupt-Thread). */
     @Volatile
@@ -66,6 +65,7 @@ object Graph {
     fun init(application: Application) {
         app = application
         prefs = Prefs(application)
+        playback = PlaybackState(prefs)
         val clock = ServerClock()
         http = buildHttpClient(prefs, clock, apiProvider = { api }, onAuthExpired = { auth.onExpired() })
         api = AbsApi(prefs, http, json)
@@ -73,5 +73,8 @@ object Graph {
         progress = ProgressStore(application, json, prefs)
         syncer = ProgressSyncer(api, prefs, progress, clock, WorkSyncScheduler(application), appScope)
         auth = Auth(application, api, prefs, syncer) { withContext(Dispatchers.Main) { stopPlayback?.invoke() } }
+        appScope.launch {
+            LocalAudio.removals.collect { if (!it.replaced) playback.forget(it.itemId) }
+        }
     }
 }

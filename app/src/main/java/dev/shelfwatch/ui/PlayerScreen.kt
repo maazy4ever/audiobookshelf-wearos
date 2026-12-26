@@ -34,6 +34,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
@@ -65,7 +66,7 @@ private fun VolumeButton(label: String, onClick: () -> Unit) {
 @Composable
 fun PlayerScreen(vm: MainViewModel) {
     val ps by vm.player.state.collectAsState()
-    val posMs by vm.player.position.collectAsState()
+    val posMs by vm.player.position.collectAsStateWithLifecycle()
     val now by vm.nowPlaying.collectAsState()
     val loading by vm.playbackLoading.collectAsState()
     val error by vm.playbackError.collectAsState()
@@ -152,14 +153,14 @@ fun PlayerScreen(vm: MainViewModel) {
             ) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    item?.title ?: str(if (loading) R.string.loading else R.string.nothing_selected),
+                    item?.title ?: str(if (loading != null) R.string.loading else R.string.nothing_selected),
                     style = MaterialTheme.typography.button,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    error ?: chapter?.title ?: item?.author.orEmpty(),
+                    error?.message ?: chapter?.title ?: item?.author.orEmpty(),
                     style = MaterialTheme.typography.caption3,
                     color = if (error != null) MaterialTheme.colors.error else MaterialTheme.colors.onSurfaceVariant,
                     maxLines = 1,
@@ -179,7 +180,7 @@ fun PlayerScreen(vm: MainViewModel) {
                         modifier = Modifier.size(ButtonDefaults.LargeButtonSize),
                         enabled = item != null,
                     ) {
-                        if (loading || (ps.buffering && ps.playWhenReady)) {
+                        if (loading != null || (ps.buffering && ps.playWhenReady)) {
                             CircularProgressIndicator(Modifier.size(28.dp))
                         } else {
                             Icon(

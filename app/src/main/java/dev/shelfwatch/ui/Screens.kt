@@ -416,8 +416,8 @@ fun ItemScreen(vm: MainViewModel, nav: NavHostController, itemId: String) {
         st?.error?.takeIf { li == null && !downloaded }?.let {
             item { Text(str(R.string.unreachable, it), style = MaterialTheme.typography.caption3, textAlign = TextAlign.Center) }
         }
-        error?.let {
-            item { Text(it, style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.error) }
+        error?.takeIf { it.itemId == itemId }?.let {
+            item { Text(it.message, style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.error) }
         }
     }
 }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -50,7 +51,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val ambient = MutableStateFlow(false)
     val openPlayerRequest = MutableStateFlow(false)
-    val player = PlayerConnection(app) { if (ambient.value) 30_000L else 500L }
+    val player = PlayerConnection(app, Graph.playback, ambient.map { if (it) 30_000L else 500L })
 
     val loggedIn = Graph.loggedIn
     val authExpired = Graph.authExpired
@@ -58,9 +59,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val downloadStates = DownloadService.state
     val syncStatus = Graph.syncer.status
     val pendingSync = Graph.progress.pending
-    val nowPlaying = Graph.nowPlaying
-    val playbackError = Graph.playbackError
-    val playbackLoading = Graph.playbackLoading
+    val nowPlaying = Graph.playback.nowPlaying
+    val playbackError = Graph.playback.error
+    val playbackLoading = Graph.playback.loading
 
     val home = MutableStateFlow(HomeState())
     val library = MutableStateFlow(LibState())

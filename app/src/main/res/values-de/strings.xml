@@ -115,6 +115,11 @@
     <string name="err_loading">Fehler beim Laden</string>
     <string name="err_playback_failed">Wiedergabe fehlgeschlagen: %s</string>
     <string name="err_retrying">Verbindungsproblem – neuer Versuch (%d)…</string>
+    <string name="err_book_gone">Dieses Hörbuch gibt es auf dem Server nicht mehr</string>
+    <string name="err_no_permission">Der Server verweigert den Zugriff</string>
+    <string name="err_unplayable">Diese Datei lässt sich nicht abspielen</string>
+    <string name="err_file_removed">Die Datei wurde gelöscht oder ersetzt</string>
+    <string name="err_download_deleted">Download gelöscht und Server nicht erreichbar</string>
     <string name="dl_preparing">Download wird vorbereitet…</string>
     <string name="dl_time_limit">Zeitlimit erreicht – wird später fortgesetzt</string>
     <string name="dl_done">Download fertig</string>

@@ -2,12 +2,22 @@ package dev.shelfwatch.playback
 
 import android.content.Context
 import android.media.MediaMetadataRetriever
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import java.io.File
 
 /** Eigene Audiodateien (MP3/Opus), die von der Windows-App auf die Uhr kopiert wurden. */
 object LocalAudio {
     const val PREFIX = "local:"
     private val EXTENSIONS = setOf("mp3", "opus")
+
+    /** Die bisherige Datei zu [itemId] gibt es nicht mehr; [replaced] = es liegt schon eine neue dort. */
+    data class Removal(val itemId: String, val replaced: Boolean)
+
+    private val _removals = MutableSharedFlow<Removal>(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** Gelöschte und überschriebene Dateien. Wer Dateien ändert, benutzt [delete] und [replace]. */
+    val removals = _removals.asSharedFlow()
 
     fun isLocalId(itemId: String) = itemId.startsWith(PREFIX)
 
@@ -38,7 +48,23 @@ object LocalAudio {
     fun fileFor(context: Context, name: String): File? =
         sanitize(name)?.let { File(dir(context), it) }
 
-    /** Dateiname und Größe aller vorhandenen Dateien, alphabetisch. */
+    /** Löscht eine Datei; läuft sie gerade, stoppt die Wiedergabe. false = ungültiger Name. */
+    fun delete(context: Context, name: String): Boolean {
+        val file = fileFor(context, name) ?: return false
+        if (file.exists() && file.delete()) _removals.tryEmit(Removal(idFor(file.name), replaced = false))
+        return true
+    }
+
+    /** Übernimmt die fertig geschriebene Datei [part] unter [name] und ersetzt dabei eine vorhandene. */
+    fun replace(context: Context, part: File, name: String): Boolean {
+        val target = fileFor(context, name) ?: return false
+        val existed = target.exists() && target.delete()
+        val moved = part.renameTo(target)
+        if (existed) _removals.tryEmit(Removal(idFor(target.name), replaced = moved))
+        return moved
+    }
+
+    /** Dateiname und Größe aller vorhandenen Dateien, alphabetisch. Nicht im Haupt-Thread aufrufen. */
     fun list(context: Context): List<Pair<String, Long>> =
         dir(context).listFiles { f -> f.isFile }
             .orEmpty()
@@ -46,7 +72,7 @@ object LocalAudio {
             .sortedBy { it.name.lowercase() }
             .map { it.name to it.length() }
 
-    /** Dauer in Sekunden, 0.0 wenn die Datei nicht gelesen werden kann. */
+    /** Dauer in Sekunden, 0.0 wenn die Datei nicht gelesen werden kann. Nicht im Haupt-Thread aufrufen. */
     fun durationSec(file: File): Double {
         val r = MediaMetadataRetriever()
         return try {

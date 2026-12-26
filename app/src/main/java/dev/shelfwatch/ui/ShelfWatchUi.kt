@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
@@ -72,7 +73,7 @@ fun ShelfWatchUi(vm: MainViewModel, onAlwaysOnChanged: () -> Unit) {
 fun AmbientOverlay(vm: MainViewModel) {
     val now by vm.nowPlaying.collectAsState()
     val ps by vm.player.state.collectAsState()
-    val posMs by vm.player.position.collectAsState()
+    val posMs by vm.player.position.collectAsStateWithLifecycle()
     Column(
         Modifier.fillMaxSize().background(Color.Black).padding(24.dp),
         verticalArrangement = Arrangement.Center,
