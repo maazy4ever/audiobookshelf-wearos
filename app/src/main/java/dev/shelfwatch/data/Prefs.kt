@@ -8,6 +8,7 @@ import dev.shelfwatch.playback.LocalAudio
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArraySet
 
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -153,11 +154,21 @@ class Prefs(context: Context) {
     val isLoggedIn: Boolean
         get() = !accessToken.isNullOrEmpty() && serverUrl.isNotEmpty()
 
-    fun register(l: SharedPreferences.OnSharedPreferenceChangeListener) =
-        sp.registerOnSharedPreferenceChangeListener(l)
+    /**
+     * Hält die Listener fest: SharedPreferences selbst merkt sie sich nur schwach, und ein Feld beim
+     * Aufrufer, das niemand mehr liest, entfernt R8.
+     */
+    private val listeners = CopyOnWriteArraySet<SharedPreferences.OnSharedPreferenceChangeListener>()
 
-    fun unregister(l: SharedPreferences.OnSharedPreferenceChangeListener) =
+    fun register(l: SharedPreferences.OnSharedPreferenceChangeListener) {
+        listeners += l
+        sp.registerOnSharedPreferenceChangeListener(l)
+    }
+
+    fun unregister(l: SharedPreferences.OnSharedPreferenceChangeListener) {
         sp.unregisterOnSharedPreferenceChangeListener(l)
+        listeners -= l
+    }
 
     companion object {
         const val K_SERVER = "server"

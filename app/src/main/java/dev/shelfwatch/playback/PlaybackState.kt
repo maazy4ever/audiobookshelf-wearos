@@ -1,6 +1,5 @@
 package dev.shelfwatch.playback
 
-import android.content.SharedPreferences
 import dev.shelfwatch.data.Prefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,13 +45,9 @@ class PlaybackState(private val prefs: Prefs) {
     /** Zuletzt gehört; auch ohne laufenden Dienst gefüllt. */
     val lastPlayed = _lastPlayed.asStateFlow()
 
-    // Beim An- und Abmelden entfernt Prefs den Eintrag selbst. Feld nötig: Prefs hält nur schwache Referenzen.
-    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == Prefs.K_LAST_PLAYED) _lastPlayed.value = prefs.lastPlayed
-    }
-
     init {
-        prefs.register(prefListener)
+        // Beim An- und Abmelden entfernt Prefs den Eintrag selbst
+        prefs.register { _, key -> if (key == Prefs.K_LAST_PLAYED) _lastPlayed.value = prefs.lastPlayed }
     }
 
     internal fun setNowPlaying(item: PlayableItem?) {

@@ -123,7 +123,6 @@ class CompanionService : Service() {
         main.launch { if (instance === this@CompanionService) hosting.start() }
     }
 
-    // Feld nötig: Prefs hält nur schwache Referenzen
     private val pinListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == Prefs.K_COMPANION_PIN) showNotification()
     }
