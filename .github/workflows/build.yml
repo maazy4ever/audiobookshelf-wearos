@@ -15,7 +15,7 @@ jobs:
           java-version: 17
       # Android SDK ist auf ubuntu-latest vorinstalliert (ANDROID_HOME)
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew assembleDebug --no-daemon
+      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease -PdebugSigned --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: shelfwatch-wear-debug-apk
@@ -28,6 +28,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - run: dotnet test companion-windows/ShelfWatchCompanion.Tests
       - run: dotnet publish companion-windows/ShelfWatchCompanion -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o companion-windows/publish
       - uses: actions/upload-artifact@v4
         with:
