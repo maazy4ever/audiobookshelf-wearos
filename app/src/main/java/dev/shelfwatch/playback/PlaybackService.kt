@@ -37,8 +37,8 @@ import dev.shelfwatch.BuildConfig
 import dev.shelfwatch.Graph
 import dev.shelfwatch.R
 import dev.shelfwatch.str
-import dev.shelfwatch.data.ApiException
 import dev.shelfwatch.data.Prefs
+import dev.shelfwatch.data.ProgressSyncer
 import dev.shelfwatch.ui.MainActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -49,10 +49,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.concurrent.Executors
 
@@ -75,9 +72,8 @@ class PlaybackService : MediaSessionService() {
         private const val MAX_RETRIES = 40
     }
 
-    /** Laufendes Hörbuch inkl. Server-Session und gemessener Hörzeit. */
-    private class ActiveBook(val item: PlayableItem) {
-        var sessionId: String? = null
+    /** Laufendes Hörbuch inkl. gemessener Hörzeit; [log] nimmt die Fortschrittsmeldungen entgegen. */
+    private class ActiveBook(val item: PlayableItem, val log: ProgressSyncer.OpenBook) {
         private var listenedMs = 0L
         private var playingSince = 0L
 
@@ -112,7 +108,6 @@ class PlaybackService : MediaSessionService() {
     private var syncJob: Job? = null
     private var loadJob: Job? = null
     private var retryCount = 0
-    private val syncMutex = Mutex()
     private lateinit var retryWakeLock: PowerManager.WakeLock
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -174,6 +169,7 @@ class PlaybackService : MediaSessionService() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ShelfWatch:playbackRetry")
             .apply { setReferenceCounted(false) }
         prefs.register(prefListener)
+        Graph.stopPlayback = ::stopAndClear
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -186,7 +182,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        syncNow(closeSession = true)
+        Graph.stopPlayback = null
+        syncNow(close = true)
+        active = null
         Graph.prefs.unregister(prefListener)
         mediaSession?.run {
             player.release()
@@ -240,7 +238,7 @@ class PlaybackService : MediaSessionService() {
         }
         loadJob?.cancel()
         if (current != null) {
-            syncNow(closeSession = true)
+            syncNow(close = true)
             active = null
         }
         Graph.playbackError.value = null
@@ -248,20 +246,14 @@ class PlaybackService : MediaSessionService() {
         loadJob = scope.launch {
             try {
                 val item = withContext(Dispatchers.IO) { resolvePlayable(itemId) }
-                val startSec = withContext(Dispatchers.IO) { resolveStartPosition(item) }
-                val book = ActiveBook(item)
-                active = book
+                val startSec = withContext(Dispatchers.IO) { Graph.syncer.startPosition(itemId, item.duration) }
+                active = ActiveBook(item, Graph.syncer.open(itemId, item.duration, startSec))
                 retryCount = 0
                 Graph.nowPlaying.value = item
                 player.setHandleAudioBecomingNoisy(Graph.prefs.pauseOnDisconnect)
                 player.setMediaSource(buildSource(item), (startSec * 1000).toLong())
                 player.prepare()
                 player.play()
-                // Server-Session für Statistik & Live-Sync öffnen (auch bei lokalen Dateien)
-                if (!LocalAudio.isLocalId(itemId)) Graph.appScope.launch {
-                    val sid = runCatching { Graph.api.startSession(itemId).id }.getOrNull()
-                    withContext(Dispatchers.Main) { if (active === book) book.sessionId = sid }
-                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -313,25 +305,6 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
-    /** Neuerer Stand gewinnt: lokaler (offline gehörter) oder Server-Fortschritt. */
-    private suspend fun resolveStartPosition(item: PlayableItem): Double {
-        if (LocalAudio.isLocalId(item.itemId)) {
-            val p = Graph.progress.get(item.itemId) ?: return 0.0
-            return if (p.isFinished || (item.duration > 0 && p.currentTime >= item.duration - 5)) 0.0
-            else p.currentTime.coerceAtLeast(0.0)
-        }
-        val local = Graph.progress.get(item.itemId)
-        val server = withTimeoutOrNull(8_000) { runCatching { Graph.api.progress(item.itemId) }.getOrNull() }
-        val useLocal = local != null && (server == null || local.lastUpdate >= server.lastUpdate)
-        if (!useLocal && server != null) Graph.progress.adoptServer(server)
-        val (pos, finished) = when {
-            useLocal -> local!!.currentTime to local.isFinished
-            server != null -> server.currentTime to server.isFinished
-            else -> 0.0 to false
-        }
-        return if (finished || (item.duration > 0 && pos >= item.duration - 5)) 0.0 else pos.coerceAtLeast(0.0)
-    }
-
     /** Alle Audiodateien als eine durchgehende Zeitleiste → Position = ABS-currentTime. */
     private fun buildSource(item: PlayableItem): MediaSource {
         val metadata = MediaMetadata.Builder()
@@ -355,7 +328,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun stopAndClear() {
         loadJob?.cancel()
-        syncNow(closeSession = true)
+        syncNow(close = true)
         active = null
         Graph.nowPlaying.value = null
         player.stop()
@@ -391,8 +364,7 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
                 val a = active ?: return
-                syncNow(closeSession = true)
-                a.sessionId = null
+                syncNow()
                 if (LocalAudio.isLocalId(a.item.itemId)) playNextLocal(a.item.itemId)
             }
         }
@@ -402,7 +374,7 @@ class PlaybackService : MediaSessionService() {
             newPosition: Player.PositionInfo,
             reason: Int,
         ) {
-            if (reason == Player.DISCONTINUITY_REASON_SEEK) saveLocal()
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) syncNow(send = !player.isPlaying)
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
@@ -417,7 +389,7 @@ class PlaybackService : MediaSessionService() {
     /** Netzwerkfehler o. Ä.: Position sichern und automatisch erneut vorbereiten. */
     private fun scheduleRetry(error: PlaybackException) {
         if (active == null) return
-        saveLocal()
+        syncNow(send = false)
         if (retryCount >= MAX_RETRIES) {
             Graph.playbackError.value = str(R.string.err_playback_failed, error.errorCodeName)
             return
@@ -449,60 +421,12 @@ class PlaybackService : MediaSessionService() {
     private fun currentPositionSec(a: ActiveBook): Double =
         (player.currentPosition / 1000.0).coerceIn(0.0, a.item.duration.takeIf { it > 0 } ?: Double.MAX_VALUE)
 
-    private fun saveLocal() {
+    /** Meldet den aktuellen Stand. Speichern, Übertragen und Nachholen übernimmt der ProgressSyncer. */
+    private fun syncNow(close: Boolean = false, send: Boolean = true) {
         val a = active ?: return
-        Graph.progress.put(
-            a.item.itemId, currentPositionSec(a), a.item.duration,
-            player.playbackState == Player.STATE_ENDED,
-            dirty = !LocalAudio.isLocalId(a.item.itemId),
-        )
-    }
-
-    /**
-     * Speichert lokal und überträgt zum Server:
-     * offene Session → /api/session/:id/sync, sonst PATCH /api/me/progress/:id.
-     * Fehlschläge landen in der Offline-Warteschlange (WorkManager).
-     */
-    private fun syncNow(closeSession: Boolean = false) {
-        val a = active ?: return
-        val itemId = a.item.itemId
-        val duration = a.item.duration
         val finished = player.playbackState == Player.STATE_ENDED
-        val pos = if (finished) duration else currentPositionSec(a)
+        val pos = if (finished) a.item.duration else currentPositionSec(a)
         val listened = a.takeListenedSec()
-        val stamp = Graph.progress.put(itemId, pos, duration, finished, dirty = !LocalAudio.isLocalId(itemId))
-        val sid = a.sessionId
-        if (closeSession) a.sessionId = null
-        // Eigene Dateien haben keinen Server-Fortschritt: nur lokal speichern
-        if (LocalAudio.isLocalId(itemId)) return
-
-        Graph.appScope.launch {
-            syncMutex.withLock {
-                try {
-                    var sessionOk = false
-                    if (sid != null && !finished) {
-                        try {
-                            Graph.api.syncSession(sid, pos, listened, duration)
-                            sessionOk = true
-                        } catch (e: ApiException) {
-                            if (e.code != 404) throw e
-                            // Session auf dem Server unbekannt (z. B. Neustart) → direkter Fortschritt
-                            withContext(Dispatchers.Main) { if (a.sessionId == sid) a.sessionId = null }
-                        }
-                    }
-                    if (!sessionOk) Graph.api.updateProgress(itemId, pos, duration, finished)
-                    if (closeSession && sid != null) {
-                        runCatching { Graph.api.closeSession(sid, pos, 0.0, duration) }
-                    }
-                    Graph.progress.markClean(itemId, stamp)
-                    Graph.sync.reportSuccess()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Graph.sync.reportFailure(e)
-                    Graph.sync.schedule()
-                }
-            }
-        }
+        if (close) a.log.close(pos, listened, finished) else a.log.report(pos, listened, finished, send)
     }
 }

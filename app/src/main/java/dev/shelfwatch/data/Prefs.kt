@@ -24,6 +24,50 @@ class Prefs(context: Context) {
         get() = sp.getString("username", null)
         set(v) { sp.edit().putString("username", v).apply() }
 
+    /** Konto-ID des Servers; null, solange sie nach dem Update auf 2.0 noch nicht bekannt ist. */
+    var userId: String?
+        get() = sp.getString(K_USER_ID, null)
+        set(v) { sp.edit().putString(K_USER_ID, v).commit() }
+
+    /** Ersatzschlüssel für das Konto, solange die [userId] unbekannt ist. */
+    val nameKey: String
+        get() = nameKeyOf(username)
+
+    /** Schlüssel, an den der Hörfortschritt gebunden ist. Bleibt nach dem Abmelden bestehen. */
+    val accountKey: String
+        get() = userId?.takeIf { it.isNotBlank() } ?: nameKey
+
+    /** Letzter erfolgreicher Abgleich mit dem Server (ms), 0 = noch nie. */
+    var lastSyncAt: Long
+        get() = sp.getLong("lastSyncAt", 0L)
+        set(v) { sp.edit().putLong("lastSyncAt", v).apply() }
+
+    /** Übernimmt alle Angaben einer Anmeldung in einem Schritt. */
+    @Synchronized
+    fun saveLogin(server: String, access: String, refresh: String?, username: String, userId: String?) {
+        sp.edit()
+            .putString(K_SERVER, server)
+            .putString(K_ACCESS, access)
+            .putString(K_REFRESH, refresh)
+            .putString("username", username)
+            .putString(K_USER_ID, userId?.takeIf { it.isNotBlank() })
+            .commit()
+    }
+
+    /** Speichert erneuerte Tokens, aber nur, wenn inzwischen kein anderes Konto angemeldet wurde. */
+    @Synchronized
+    fun replaceTokens(expectedRefresh: String, access: String, refresh: String?): Boolean {
+        if (refreshToken != expectedRefresh) return false
+        sp.edit().putString(K_ACCESS, access).putString(K_REFRESH, refresh ?: expectedRefresh).commit()
+        return true
+    }
+
+    /** Abmelden: Name und Konto-ID bleiben, damit offene Stände zugeordnet bleiben. */
+    @Synchronized
+    fun clearTokens() {
+        sp.edit().remove(K_ACCESS).remove(K_REFRESH).commit()
+    }
+
     val deviceId: String
         get() = sp.getString("deviceId", null) ?: UUID.randomUUID().toString().also {
             sp.edit().putString("deviceId", it).apply()
@@ -96,6 +140,10 @@ class Prefs(context: Context) {
         const val K_SERVER = "server"
         const val K_ACCESS = "accessToken"
         const val K_REFRESH = "refreshToken"
+        const val K_USER_ID = "userId"
         const val K_PAUSE_ON_DISCONNECT = "pauseOnDisconnect"
+
+        /** ABS unterscheidet bei Benutzernamen nicht zwischen Groß- und Kleinschreibung. */
+        fun nameKeyOf(username: String?) = "name:" + username.orEmpty().trim().lowercase()
     }
 }

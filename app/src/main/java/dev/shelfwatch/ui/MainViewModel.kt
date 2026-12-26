@@ -5,7 +5,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.shelfwatch.Graph
 import dev.shelfwatch.data.ApiException
-import dev.shelfwatch.data.Auth
 import dev.shelfwatch.data.Library
 import dev.shelfwatch.data.LibraryItem
 import dev.shelfwatch.data.MediaProgress
@@ -57,7 +56,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val authExpired = Graph.authExpired
     val downloads = Graph.downloads.items
     val downloadStates = DownloadService.state
-    val syncStatus = Graph.sync.status
+    val syncStatus = Graph.syncer.status
     val pendingSync = Graph.progress.pending
     val nowPlaying = Graph.nowPlaying
     val playbackError = Graph.playbackError
@@ -84,7 +83,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         login.value = LoginState(busy = true)
         viewModelScope.launch {
             try {
-                Auth.login(serverInput, username, password)
+                Graph.auth.login(serverInput, username, password)
                 login.value = LoginState()
             } catch (e: CancellationException) {
                 throw e
@@ -95,8 +94,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
-        player.stop()
-        Auth.logout()
+        // Stoppt auch die Wiedergabe; muss die Oberfläche überleben
+        Graph.appScope.launch { Graph.auth.logout() }
         home.value = HomeState()
         library.value = LibState()
         progressMap.value = emptyMap()
@@ -111,7 +110,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val (libs, me, inProgress) = coroutineScope {
                     val l = async { api.libraries() }
-                    val m = async { api.me() }
+                    val m = async { Graph.syncer.fetchMe() }
                     val p = async { api.itemsInProgress() }
                     Triple(l.await(), m.await(), p.await())
                 }
@@ -121,7 +120,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     inProgress = inProgress.filter { it.mediaType == "book" },
                 )
                 // Online → ausstehende Offline-Fortschritte hochladen
-                if (Graph.progress.dirtyItems().isNotEmpty()) Graph.sync.schedule()
+                Graph.syncer.schedule()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -168,7 +167,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val li = api.item(id)
                 item.value = ItemState(id, loading = false, item = li)
-                api.progress(id)?.let { p -> progressMap.update { it + (id to p) } }
+                Graph.syncer.fetchProgress(id)?.let { p -> progressMap.update { it + (id to p) } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -177,20 +176,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Fortschritt 0..1 – bevorzugt der neuere Stand aus lokal/Server. */
+    /**
+     * Fortschritt 0..1. Ein lokaler Stand ist beim Laden schon mit dem Server abgeglichen und danach
+     * eher aktueller als [progress]; der Server-Stand zählt nur für hier nie gehörte Bücher.
+     */
     fun progressOf(id: String, progress: Map<String, MediaProgress>): Pair<Double, Boolean>? {
         val local = Graph.progress.get(id)
         val server = progress[id]
         return when {
-            local != null && (server == null || local.lastUpdate >= server.lastUpdate) ->
-                (if (local.duration > 0) local.currentTime / local.duration else 0.0) to local.isFinished
+            local != null -> (if (local.duration > 0) local.currentTime / local.duration else 0.0) to local.isFinished
             server != null -> server.progress to server.isFinished
             else -> null
         }
     }
 
     fun syncNow() {
-        Graph.appScope.launch { Graph.sync.pushPending() }
+        Graph.appScope.launch { Graph.syncer.pushPending() }
     }
 
     fun download(id: String) = DownloadService.enqueue(getApplication(), id)

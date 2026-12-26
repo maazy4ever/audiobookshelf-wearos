@@ -8,7 +8,6 @@ import dev.shelfwatch.BuildConfig
 import dev.shelfwatch.Graph
 import dev.shelfwatch.R
 import dev.shelfwatch.str
-import dev.shelfwatch.data.Auth
 import dev.shelfwatch.data.LoginException
 import dev.shelfwatch.download.DlState
 import dev.shelfwatch.download.DownloadService
@@ -168,7 +167,7 @@ class CompanionApi(private val context: Context, private val onRequest: (String)
                 deleteLocal(URLDecoder.decode(path.removePrefix("/api/local/"), "UTF-8"))
             method == "POST" && path == "/api/login" -> login(json.decodeFromString(body))
             method == "POST" && path == "/api/logout" -> {
-                Auth.logout()
+                runBlocking { Graph.auth.logout() }
                 200 to ok()
             }
             else -> 404 to err("Unknown path: $method $path")
@@ -193,7 +192,7 @@ class CompanionApi(private val context: Context, private val onRequest: (String)
     private fun status(): CStatus {
         val prefs = Graph.prefs
         val now = Graph.nowPlaying.value
-        val sync = Graph.sync.status.value
+        val sync = Graph.syncer.status.value
         return CStatus(
             device = deviceName(),
             appVersion = BuildConfig.VERSION_NAME,
@@ -322,7 +321,7 @@ class CompanionApi(private val context: Context, private val onRequest: (String)
     }
 
     private fun login(req: CLogin): Pair<Int, String> = try {
-        runBlocking { Auth.login(req.server, req.username, req.password) }
+        runBlocking { Graph.auth.login(req.server, req.username, req.password) }
         200 to ok()
     } catch (e: LoginException) {
         400 to err(e.message ?: str(R.string.err_login_failed))

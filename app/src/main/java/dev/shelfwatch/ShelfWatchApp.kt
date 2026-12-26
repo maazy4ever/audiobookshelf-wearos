@@ -8,8 +8,9 @@ class ShelfWatchApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Graph.init(this)
-        // Ausstehende Fortschritte nach App-Start nachsynchronisieren
-        Graph.sync.schedule()
+        // Ausstehende Fortschritte nachsynchronisieren. Läuft auch, wenn WorkManager den Prozess
+        // startet: Einen wartenden Versuch deshalb nicht ersetzen.
+        Graph.syncer.ensureScheduled()
     }
 
     override fun newImageLoader(): ImageLoader =

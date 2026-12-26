@@ -51,4 +51,52 @@ class AbsApiTest {
             assertEquals(500, e.code)
         }
     }
+
+    @Test
+    fun `Fehlermeldung enthaelt kurzen Klartext, aber kein HTML oder JSON`() = runTest {
+        suspend fun meldung(body: String): String? {
+            server.enqueue(MockResponse(code = 502, body = body))
+            return try {
+                api.progress("b")
+                null
+            } catch (e: ApiException) {
+                e.message
+            }
+        }
+        assertEquals("HTTP 502: Bad Gateway", meldung("Bad Gateway"))
+        assertEquals("HTTP 502", meldung("<html><body>Bad Gateway</body></html>"))
+        assertEquals("HTTP 502", meldung("""{"error":"x"}"""))
+        assertEquals("HTTP 502", meldung("x".repeat(500)))
+        assertEquals("HTTP 502", meldung(""))
+    }
+
+    @Test
+    fun `Suche kodiert den Text und liefert nur Buecher`() = runTest {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """{"book":[{"libraryItem":{"id":"b1","media":{"metadata":{"title":"Käse"}}}}],"tags":[],"authors":[{"id":"x"}]}""",
+            )
+        )
+        val treffer = api.search("lib1", "Käse & Brot? 100%+#", limit = 5)
+
+        assertEquals(listOf("b1"), treffer.map { it.id })
+        val url = server.takeRequest().url
+        assertEquals("/api/libraries/lib1/search", url.encodedPath)
+        assertEquals("Käse & Brot? 100%+#", url.queryParameter("q"))
+        assertEquals("5", url.queryParameter("limit"))
+    }
+
+    @Test
+    fun `Suche ohne Treffer`() = runTest {
+        server.enqueue(MockResponse(code = 200, body = """{"book":[]}"""))
+        assertEquals(emptyList<LibraryItem>(), api.search("lib1", "x"))
+    }
+
+    @Test
+    fun `Sitzung schliessen sendet keine Position`() = runTest {
+        server.enqueue(MockResponse(code = 200))
+        api.closeSession("s1")
+        assertEquals("{}", server.takeRequest().body!!.utf8())
+    }
 }

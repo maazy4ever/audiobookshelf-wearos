@@ -4,6 +4,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -19,6 +20,7 @@ const val NO_AUTH = "X-ShelfWatch-NoAuth"
 
 fun buildHttpClient(
     prefs: Prefs,
+    clock: ServerClock,
     apiProvider: () -> AbsApi,
     onAuthExpired: () -> Unit,
 ): OkHttpClient {
@@ -30,8 +32,26 @@ fun buildHttpClient(
         .readTimeout(60, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .addInterceptor(AuthInterceptor(prefs))
+        .addNetworkInterceptor(ClockInterceptor(prefs, clock))
         .authenticator(TokenAuthenticator(prefs, plain, apiProvider, onAuthExpired))
         .build()
+}
+
+/** Gleiche Origin: Schema, Host und Port müssen übereinstimmen. */
+internal fun HttpUrl.isSameOrigin(server: String): Boolean {
+    val other = server.toHttpUrlOrNull() ?: return false
+    return scheme == other.scheme && host == other.host && port == other.port
+}
+
+/** Merkt sich bei jeder Antwort des eigenen Servers den Uhrenversatz. */
+private class ClockInterceptor(private val prefs: Prefs, private val clock: ServerClock) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val r = chain.proceed(chain.request())
+        if (r.request.url.isSameOrigin(prefs.serverUrl)) {
+            r.headers.getDate("Date")?.let { clock.update(it.time, r.sentRequestAtMillis, r.receivedResponseAtMillis) }
+        }
+        return r
+    }
 }
 
 private class AuthInterceptor(private val prefs: Prefs) : Interceptor {
@@ -41,8 +61,7 @@ private class AuthInterceptor(private val prefs: Prefs) : Interceptor {
             return chain.proceed(req.newBuilder().removeHeader(NO_AUTH).build())
         }
         val token = prefs.accessToken
-        val serverHost = prefs.serverUrl.toHttpUrlOrNull()?.host
-        if (token.isNullOrEmpty() || req.header("Authorization") != null || serverHost != req.url.host) {
+        if (token.isNullOrEmpty() || req.header("Authorization") != null || !req.url.isSameOrigin(prefs.serverUrl)) {
             return chain.proceed(req)
         }
         return chain.proceed(req.newBuilder().header("Authorization", "Bearer $token").build())
@@ -59,11 +78,13 @@ private class TokenAuthenticator(
     private val lock = Any()
 
     override fun authenticate(route: Route?, response: Response): Request? {
-        if (response.priorResponse != null) return null // nur ein Versuch
+        // Nur ein Versuch; Weiterleitungen in der Kette zählen nicht
+        if (generateSequence(response.priorResponse) { it.priorResponse }.any { it.code == 401 }) return null
         val used = response.request.header("Authorization")?.removePrefix("Bearer ") ?: return null
         synchronized(lock) {
             val current = prefs.accessToken
-            if (!current.isNullOrEmpty() && current != used) {
+            if (current.isNullOrEmpty()) return null // inzwischen abgemeldet
+            if (current != used) {
                 // anderer Thread hat bereits erneuert
                 return response.request.newBuilder().header("Authorization", "Bearer $current").build()
             }
@@ -74,15 +95,17 @@ private class TokenAuthenticator(
             }
             return when (val r = apiProvider().refreshTokensBlocking(plain, refresh)) {
                 is RefreshResult.Ok -> {
-                    prefs.accessToken = r.accessToken
-                    r.refreshToken?.let { prefs.refreshToken = it }
+                    if (!prefs.replaceTokens(refresh, r.accessToken, r.refreshToken)) {
+                        throw IOException("Account changed during token refresh")
+                    }
                     response.request.newBuilder().header("Authorization", "Bearer ${r.accessToken}").build()
                 }
                 RefreshResult.Rejected -> {
-                    onAuthExpired()
+                    if (prefs.refreshToken == refresh) onAuthExpired()
                     null
                 }
-                RefreshResult.NetworkError -> null
+                // Kein 401 durchreichen: Aufrufer sollen es als Netzfehler behandeln und wiederholen
+                RefreshResult.NetworkError -> throw IOException("Token refresh failed")
             }
         }
     }

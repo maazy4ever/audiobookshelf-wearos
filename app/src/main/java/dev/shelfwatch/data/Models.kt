@@ -43,6 +43,13 @@ data class LibraryItemsResponse(val results: List<LibraryItem> = emptyList(), va
 @Serializable
 data class ItemsInProgressResponse(val libraryItems: List<LibraryItem> = emptyList())
 
+/** Suchantwort; nur die Treffer unter „book“ werden ausgewertet. */
+@Serializable
+data class SearchResponse(val book: List<SearchHit> = emptyList())
+
+@Serializable
+data class SearchHit(val libraryItem: LibraryItem? = null)
+
 @Serializable
 data class LibraryItem(
     val id: String,
